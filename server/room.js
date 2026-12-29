@@ -2,7 +2,7 @@
 // One game room. The server owns every rule: timers, bids, money, order and results.
 const crypto = require('crypto');
 const { PLAYERS, CATEGORIES } = require('./players');
-const { buildTournament, shuffle } = require('./tournament');
+const { buildTournament, shuffle, strength, ratingsOf } = require('./tournament');
 
 // TIME_SCALE < 1 speeds everything up for automated tests. Leave it unset in production.
 const SCALE = Number(process.env.TIME_SCALE) > 0 ? Number(process.env.TIME_SCALE) : 1;
@@ -16,8 +16,10 @@ const T = {
   solo: ms(1600),
   reveal: ms(7000),
   intro: ms(1500),
-  game: ms(4800),
-  finale: ms(8500),
+  beat: ms(7200), // one matchup on screen (two quarterfinals share a split screen)
+  closeBeat: ms(8200), // close games get slow motion
+  walkout: ms(4000),
+  finale: ms(15500),
   botAfter: ms(60000),
   hostAfter: ms(4000),
 };
@@ -410,11 +412,26 @@ class Room {
   startReveal() {
     this.phase = 'reveal';
     this.lot = null;
-    this.tourney = { ...buildTournament(this.players), current: -1, stage: 'reveal', stageStart: 0, duration: 0 };
-    this.tourStage('reveal', T.reveal, () => {
-      this.phase = 'tournament';
-      this.tourStage('intro', T.intro, () => this.playGame(0));
-    });
+    this.prepareTournament();
+    this.tourStage('reveal', T.reveal, () => this.startIntro());
+  }
+
+  // Results come from tournament.js. This only decides how they are presented.
+  prepareTournament() {
+    const bracket = buildTournament(this.players);
+    const total = bracket.rounds.length;
+    const beats = [];
+    for (let r = 0; r < total; r++) {
+      const games = bracket.games.filter((g) => g.r === r);
+      const size = r === total - 3 ? 2 : 1; // quarterfinals run two at a time
+      for (let i = 0; i < games.length; i += size) beats.push(games.slice(i, i + size));
+    }
+    this.tourney = { ...bracket, beats, started: 0, done: 0, stage: 'reveal', stageStart: 0, duration: 0 };
+  }
+
+  startIntro() {
+    this.phase = 'tournament';
+    this.tourStage('intro', T.intro, () => this.playBeat(0));
   }
 
   tourStage(stage, duration, next) {
@@ -423,23 +440,72 @@ class Room {
     this.broadcast();
   }
 
-  playGame(index) {
-    if (index >= this.tourney.games.length) return this.startFinale();
-    this.tourney.current = index;
-    this.tourStage('game', T.game, () => this.playGame(index + 1));
+  margin(game) {
+    const { result } = this.tourney.rounds[game.r][game.m];
+    return Math.abs(result.scoreA - result.scoreB);
+  }
+
+  playBeat(index) {
+    const t = this.tourney;
+    if (index >= t.beats.length) return this.startFinale();
+    t.started = index + 1;
+    t.done = index;
+    const close = t.beats[index].some((g) => this.margin(g) <= 5);
+    const isFinalNext = index + 1 === t.beats.length - 1;
+    this.tourStage('beat', close ? T.closeBeat : T.beat, () => (isFinalNext ? this.walkout(index + 1) : this.playBeat(index + 1)));
+  }
+
+  // The two finalists walk out before the championship game.
+  walkout(finalBeat) {
+    this.phase = 'tournament';
+    this.tourney.started = finalBeat;
+    this.tourney.done = finalBeat;
+    this.tourStage('walkout', T.walkout, () => this.playBeat(finalBeat));
+  }
+
+  allPlayed() {
+    this.tourney.started = this.tourney.beats.length;
+    this.tourney.done = this.tourney.beats.length;
   }
 
   startFinale() {
     this.phase = 'finale';
-    this.tourney.current = this.tourney.games.length;
+    this.allPlayed();
     this.tourStage('finale', T.finale, () => this.finish());
   }
 
   finish() {
     clearTimeout(this.timer);
     this.phase = 'done';
-    this.tourney.current = this.tourney.games.length;
+    this.allPlayed();
     this.tourStage('done', 0, null);
+  }
+
+  // ---------- hidden test mode ----------
+
+  // Fills the room with 8 pretend players and random drafts, then jumps to the tournament.
+  startTest(from) {
+    clearTimeout(this.timer);
+    this.clearBots();
+    this.test = from;
+    this.gameNo++;
+    const you = this.players[0];
+    const names = ['Nova', 'Blaze', 'Frost', 'Volt', 'Echo', 'Titan', 'Ace'];
+    this.players = [you, ...names.map((name, i) => ({
+      id: `fake${i}`, token: crypto.randomBytes(16).toString('hex'), name,
+      color: COLORS.filter((c) => c !== you.color)[i], socketId: null, connected: false, bot: false, awayTimer: null,
+    }))];
+    const pool = shuffle(PLAYERS.map((p) => p.id));
+    this.players.forEach((p) => {
+      p.money = 0;
+      p.slots = Array.from({ length: 12 }, () => ({ pid: pool.pop(), price: 1 + Math.floor(Math.random() * 5) }));
+    });
+    this.lot = null;
+    this.prepareTournament();
+    if (from === 'final') this.walkout(this.tourney.beats.length - 1);
+    else if (from === 'champion') this.startFinale();
+    else this.startIntro();
+    return { ok: true };
   }
 
   skip(playerId) {
@@ -453,6 +519,7 @@ class Room {
   again(playerId) {
     if (playerId !== this.hostId) return { error: 'Only the host can restart.' };
     if (this.phase !== 'done') return { error: 'The game is still going.' };
+    if (this.test) return this.startTest(this.test);
     clearTimeout(this.timer);
     this.clearBots();
     this.phase = 'lobby';
@@ -473,6 +540,16 @@ class Room {
   }
 
   // ---------- what devices are allowed to see ----------
+
+  // Presentation hints for a finished result: was it close, a blowout, an upset?
+  flavor(match) {
+    const { winnerId, scoreA, scoreB } = match.result;
+    const gap = Math.abs(scoreA - scoreB);
+    const loserId = winnerId === match.aId ? match.bId : match.aId;
+    const power = (id) => strength(ratingsOf(this.get(id) || { slots: [] }));
+    const upset = !!this.get(winnerId) && !!this.get(loserId) && power(winnerId) < power(loserId) - 1;
+    return { close: gap <= 5, blowout: gap >= 18, upset };
+  }
 
   snapshot() {
     const revealed = ['reveal', 'tournament', 'finale', 'done'].includes(this.phase);
@@ -521,26 +598,26 @@ class Room {
     const t = this.tourney;
     if (t && this.phase !== 'reveal') {
       // Results are only sent once their game has started.
-      const shown = new Set(t.games.slice(0, t.current + 1).map((g) => `${g.r}:${g.m}`));
-      const finished = new Set(
-        t.games.slice(0, t.stage === 'game' ? t.current : t.current + 1).map((g) => `${g.r}:${g.m}`),
-      );
+      const keys = (count) => new Set(t.beats.slice(0, count).flat().map((g) => `${g.r}:${g.m}`));
+      const shown = keys(t.started);
+      const finished = keys(t.done);
       const all = this.phase === 'finale' || this.phase === 'done';
       const known = (r, m) => all || t.rounds[r][m].bye || finished.has(`${r}:${m}`);
       state.tourney = {
         stage: t.stage,
         stageStart: t.stageStart,
         duration: t.duration,
-        current: t.stage === 'game' ? t.games[t.current] : null,
+        beat: t.stage === 'beat' ? t.beats[t.started - 1] : null,
         championId: all ? t.championId : null,
         rounds: t.rounds.map((matches, r) => matches.map((match, m) => {
           // A later-round spot stays blank until the game that feeds it is over.
           const feeder = (side, id) => (r === 0 || known(r - 1, 2 * m + side) ? id : null);
+          const visible = match.result && (all || shown.has(`${r}:${m}`));
           return {
             aId: feeder(0, match.aId),
             bId: feeder(1, match.bId),
             bye: match.bye,
-            result: match.result && (all || shown.has(`${r}:${m}`)) ? match.result : null,
+            result: visible ? { ...match.result, ...this.flavor(match) } : null,
           };
         })),
       };

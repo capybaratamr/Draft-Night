@@ -29,6 +29,14 @@ That link is your game. Open it, tap **Create a new room**, then **Share invite 
 - Rooms live in memory. If the server restarts or you upload a change mid-game, that game is lost.
 - Free plan limits change from time to time; check Render's site if something looks different.
 
+## Test mode (replay the animations)
+
+Add `?test=1` to the game's address to jump straight to a tournament with 8 pretend players. **Play again** makes a new one.
+
+- `?test=1` whole tournament
+- `?test=final` starts at the walkout for the final
+- `?test=champion` starts at the champion sequence
+
 ## Run it on your own computer
 
 Install [Node.js](https://nodejs.org), then in this folder:
@@ -44,9 +52,10 @@ Open <http://localhost:3000>. To test with phones on the same Wi-Fi, use your co
 
 | What | Where |
 |---|---|
-| Players and ratings | `server/players.js` (name, position, era, height in inches, 11 ratings; Height is calculated) |
+| Players and ratings | `server/players.js` and `server/players-more.js`, 356 players (name, position, era, height in inches, 11 ratings; Height is calculated) |
 | Timers, starting money | top of `server/room.js` |
 | How games are decided | `server/tournament.js` |
+| Tournament scenes, auras, sounds | `public/show.js`, `public/fx.js`, `public/sound.js` |
 | Look and animations | `public/style.css`, `public/app.js` |
 
 Ratings are subjective estimates. Edit any you disagree with.

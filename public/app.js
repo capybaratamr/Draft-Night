@@ -10,8 +10,7 @@
   let prev = null;
   let offset = 0; // server clock minus this device's clock
   let bestRtt = Infinity;
-  let timers = [];
-  let stageKey = '';
+  let viewingBracket = false;
   let toastTimer = 0;
 
   const serverNow = () => Date.now() + offset;
@@ -81,7 +80,6 @@
   function goHome(msg) {
     S = null;
     prev = null;
-    clearStage();
     closeOverlays();
     show('home');
     if (msg) toast(msg);
@@ -91,6 +89,9 @@
     $('#offline').hidden = true;
     bestRtt = Infinity;
     for (let i = 0; i < 4; i++) setTimeout(syncClock, i * 250);
+    // Hidden test mode: ?test=1 (or ?test=final, ?test=champion)
+    const testFrom = new URLSearchParams(location.search).get('test');
+    if (testFrom) return send('test', { from: testFrom });
     const seat = store.load();
     if (seat && (!urlRoom || urlRoom === seat.code)) {
       socket.emit('rejoin', seat, (res) => {
@@ -342,6 +343,7 @@
     if (!prev || prev.phase !== 'reveal') {
       Sound.play('cheer');
     }
+    if (!prev || prev.phase !== 'reveal') closeOverlays();
     revealEnds = S.revealEnds;
     $('#reveal .skip-btn').hidden = S.you !== S.hostId;
     const order = [...S.players].sort((a, b) => (b.id === S.you) - (a.id === S.you));
@@ -350,284 +352,53 @@
 
   // ---------- tournament ----------
 
-  const roundName = (r, total) => ['Final', 'Semifinals', 'Quarterfinals'][total - 1 - r];
-  const shortName = (r, total) => ['Final', 'Semis', 'Quarters'][total - 1 - r]; // fits phone columns
+  const roundName = (r, total) => ['Final', 'Semis', 'Quarters'][total - 1 - r];
 
-  function clearStage() {
-    timers.forEach(clearTimeout);
-    timers = [];
-    stageKey = '';
-  }
-  // Run fn at `at` ms into the current stage. A device that arrives late catches up at once.
-  function cue(elapsed, at, fn, scale = 1) {
-    const wait = (at - elapsed) * scale;
-    if (wait >= 0) timers.push(setTimeout(() => fn(false), wait));
-    else fn(true);
-  }
-  const sfx = (name) => (late) => { if (!late) Sound.play(name); };
-
-  function cardHTML(id, extra, match, side) {
+  function cardHTML(id, cls, score) {
     const p = id && byId(id);
-    const score = match && match.result ? (side ? match.result.scoreB : match.result.scoreA) : '';
-    if (!p) return `<div class="bcard empty ${extra}"><span class="who">${extra.includes('bye') ? 'BYE' : '?'}</span></div>`;
-    return `<div class="bcard ${extra}" style="--c:${p.color}" data-id="${p.id}"><span class="who">${esc(p.name)}</span><b>${score}</b></div>`;
+    if (!p) return `<div class="bcard empty ${cls}"><span class="who">${cls.includes('bye') ? 'BYE' : '?'}</span></div>`;
+    return `<div class="bcard ${cls}" style="--c:${p.color}" data-id="${p.id}"><span class="who">${esc(p.name)}</span><b>${score === undefined ? '' : score}</b></div>`;
   }
 
   function bracketHTML(t) {
     const total = t.rounds.length;
-    const cur = t.current;
-    const cols = t.rounds.map((matches, r) => `<div class="round"><h4>${shortName(r, total)}</h4><div class="matches">
-      ${matches.map((m, i) => {
-        const live = cur && cur.r === r && cur.m === i;
-        const card = (id, side) => {
-          let cls = m.bye && !id ? 'bye' : '';
-          if (m.result && !live) cls += id === m.result.winnerId ? ' won' : ' out';
-          return cardHTML(id, cls, live ? null : m, side);
-        };
-        return `<div class="match ${live ? 'live' : ''}" data-m="${r}-${i}">${card(m.aId, 0)}${card(m.bId, 1)}</div>`;
-      }).join('')}</div></div>`).join('');
-    const champ = t.championId;
-    return `${cols}<div class="round champ-col"><h4>Champ</h4><div class="matches"><div class="match" data-m="${total}-0">
-      ${champ ? cardHTML(champ, 'won') : '<div class="bcard empty"><span class="who">🏆</span></div>'}</div></div></div>`;
-  }
-
-  function playGameStage(t) {
-    const { r, m } = t.current;
-    const match = t.rounds[r][m];
-    const res = match.result;
-    const total = t.rounds.length;
-    const a = byId(match.aId);
-    const b = byId(match.bId);
-    const scale = t.duration / 4800; // keeps animation in step if the server runs fast
-    const elapsed = (serverNow() - t.stageStart) / scale;
-    const at = (ms, fn) => cue(elapsed, ms, fn, scale);
-    const title = total - 1 - r === 0 ? 'Championship game' : `${roundName(r, total).replace(/s$/, '')} ${m + 1}`;
-    $('#round-title').textContent = title;
-    $('#bracket').innerHTML = bracketHTML(t);
-    const side = (p, k) => `<div class="side" id="side-${k}" style="--c:${p.color}">
-      <span class="who">${esc(p.name)}</span><b class="score">0</b></div>`;
-    $('#matchup').innerHTML = `${side(a, 'a')}<div class="vs">VS</div>${side(b, 'b')}<p id="line" class="line"></p>`;
-    restart($('#matchup'), 'enter');
-    at(0, sfx('whoosh'));
-
-    const paint = (k) => {
-      $('#side-a .score').textContent = Math.round(res.scoreA * k);
-      $('#side-b .score').textContent = Math.round(res.scoreB * k);
-    };
-    const COUNT_FROM = 350;
-    const COUNT_TO = 2400;
-    for (let i = 1; i <= 18; i++) {
-      at(COUNT_FROM + ((COUNT_TO - COUNT_FROM) * i) / 18, (late) => {
-        paint(i / 18);
-        if (!late && i % 3 === 0) Sound.play('tick');
-      });
-    }
-    at(COUNT_TO, (late) => {
-      const winnerSide = res.winnerId === match.aId ? 'a' : 'b';
-      $(`#side-${winnerSide}`).classList.add('winner');
-      $(`#side-${winnerSide === 'a' ? 'b' : 'a'}`).classList.add('loser');
-      $('#line').textContent = res.line;
-      if (!late) Sound.play('buzzer');
-    });
-    at(2750, (late) => advance(t, late));
-    if (S.you === match.aId || S.you === match.bId) {
-      const won = S.you === res.winnerId;
-      at(3500, (late) => {
-        if (elapsed > 4600) return;
-        const el = $('#personal');
-        el.className = won ? 'win' : 'lose';
-        el.innerHTML = `<h2>${won ? (r === total - 1 ? 'CHAMPION!' : 'YOU ADVANCE') : 'ELIMINATED'}</h2>
-          <p>${res.scoreA} – ${res.scoreB}</p><p class="line">${esc(res.line)}</p>`;
-        el.hidden = false;
-        if (!late) Sound.play(won ? 'fanfare' : 'dim');
-      });
-      at(4700, () => { $('#personal').hidden = true; });
-    }
-  }
-
-  // Winner's card flies up the bracket; loser's card cracks, grays out and drops.
-  function advance(t, late) {
-    const { r, m } = t.current;
-    const match = t.rounds[r][m];
-    const winnerId = match.result.winnerId;
-    const cards = $$(`#bracket [data-m="${r}-${m}"] .bcard`);
-    const winner = cards.find((c) => c.dataset.id === winnerId);
-    const loser = cards.find((c) => c !== winner);
-    const spot = document.querySelector(`#bracket [data-m="${r + 1}-${r + 1 === t.rounds.length ? 0 : Math.floor(m / 2)}"]`);
-    if (!winner || !loser || !spot) return;
-    const target = spot.children[r + 1 === t.rounds.length ? 0 : m % 2];
-    const arrived = winner.cloneNode(true);
-    arrived.classList.add('won');
-    arrived.querySelector('b').textContent = '';
-    winner.classList.add('won');
-    if (late || !winner.animate) {
-      loser.classList.add('out');
-      target.replaceWith(arrived);
-      return;
-    }
-    Sound.play('cheer');
-    Sound.play('crack');
-    winner.classList.add('glow');
-
-    const lr = loser.getBoundingClientRect();
-    const falling = loser.cloneNode(true);
-    falling.classList.add('cracked', 'flyer');
-    Object.assign(falling.style, { left: `${lr.left}px`, top: `${lr.top}px`, width: `${lr.width}px`, height: `${lr.height}px` });
-    document.body.appendChild(falling);
-    loser.classList.add('out');
-    falling.animate([
-      { transform: 'none', opacity: 1, filter: 'grayscale(0)' },
-      { transform: 'translateY(0) rotate(-3deg)', opacity: 1, filter: 'grayscale(1)', offset: 0.4 },
-      { transform: 'translateY(160px) rotate(24deg)', opacity: 0, filter: 'grayscale(1)' },
-    ], { duration: 1100, easing: 'ease-in', fill: 'forwards' }).onfinish = () => falling.remove();
-    timers.push(setTimeout(() => falling.remove(), 1500));
-
-    const from = winner.getBoundingClientRect();
-    const to = target.getBoundingClientRect();
-    const flyer = arrived.cloneNode(true);
-    flyer.classList.add('flyer', 'glow');
-    Object.assign(flyer.style, { left: `${from.left}px`, top: `${from.top}px`, width: `${from.width}px`, height: `${from.height}px` });
-    document.body.appendChild(flyer);
-    const move = `translate(${to.left - from.left}px, ${to.top - from.top}px)`;
-    flyer.animate([{ transform: 'none' }, { transform: `${move} scale(1.15)`, offset: 0.8 }, { transform: move }],
-      { duration: 750, easing: 'cubic-bezier(.3,.7,.3,1)', fill: 'forwards' });
-    timers.push(setTimeout(() => {
-      flyer.remove();
-      arrived.classList.add('glow');
-      if (target.isConnected) target.replaceWith(arrived);
-    }, 760));
-  }
-
-  function playFinale(t) {
-    const champ = byId(t.championId);
-    const el = $('#finale');
-    const scale = t.duration / 8500;
-    const elapsed = (serverNow() - t.stageStart) / scale;
-    el.innerHTML = `
-      <div class="dim"></div><div class="spot"></div>
-      <div class="kick">THE CHAMPIONSHIP BELONGS TO</div>
-      <svg class="dunk" viewBox="0 0 320 260" aria-hidden="true">
-        <g class="hoop">
-          <rect x="262" y="30" width="10" height="110" fill="#dfe6f5"/>
-          <g class="rim"><path d="M205 112H264" stroke="#ff6a2a" stroke-width="7"/>
-          <path d="M208 115l10 36h34l10-36M222 115l6 36M244 115l-4 36M212 132h46" stroke="#fff" stroke-width="2" fill="none"/></g>
-        </g>
-        <g class="dunker" stroke="${champ.color}" stroke-width="13" stroke-linecap="round" fill="none">
-          <circle cx="136" cy="112" r="17" fill="${champ.color}" stroke="none"/>
-          <path d="M140 136L128 188"/>
-          <path d="M128 188L160 214L150 248"/><path d="M128 188L100 216L66 222"/>
-          <path d="M142 142L178 122L204 92"/><path d="M138 144L104 158L86 138"/>
-        </g>
-        <circle class="ball" cx="212" cy="86" r="17" fill="#ff8a2a" stroke="#5a2500" stroke-width="3"/>
-      </svg>
-      <div class="flash"></div>
-      <svg class="trophy" viewBox="0 0 120 150" aria-hidden="true">
-        <defs><linearGradient id="gold" x1="0" x2="1"><stop offset="0" stop-color="#a86b12"/><stop offset=".45" stop-color="#ffe58a"/><stop offset="1" stop-color="#c88a1c"/></linearGradient></defs>
-        <g fill="url(#gold)"><path d="M30 10h60v35c0 22-14 36-30 36S30 67 30 45z"/>
-        <path d="M30 20H10c0 26 10 38 28 40l-2-10c-10-3-15-10-16-20h10zM90 20h20c0 26-10 38-28 40l2-10c10-3 15-10 16-20H90z"/>
-        <path d="M52 80h16l4 32H48zM34 112h52v12H34zM26 124h68v18H26z"/></g>
-        <circle cx="60" cy="40" r="16" fill="none" stroke="#8a5200" stroke-width="3"/><path d="M44 40h32M60 24v32" stroke="#8a5200" stroke-width="2"/>
-      </svg>
-      <div class="name" style="--c:${champ.color};--len:${Math.max(5, champ.name.length)}">${esc(champ.name)}</div>
-      <div class="title">CHAMPION</div>
-      <canvas></canvas>
-      ${S.you === S.hostId ? '<button class="btn ghost skip-btn">Skip ▸▸</button>' : ''}`;
-    // Negative delays line every CSS animation up with the server's clock.
-    el.style.setProperty('--t0', `${-elapsed * scale}ms`);
-    el.style.setProperty('--k', scale);
-    el.hidden = false;
-    $('#personal').hidden = true;
-    const at = (ms, fn) => cue(elapsed, ms, fn, scale);
-    at(0, sfx('dim'));
-    at(1400, sfx('whoosh'));
-    at(2900, (late) => { if (!late) { Sound.play('slam'); if (navigator.vibrate) navigator.vibrate(150); } });
-    at(3900, sfx('fanfare'));
-    at(5000, sfx('cheer'));
-    at(4200, () => confetti(el.querySelector('canvas')));
-  }
-
-  function confetti(canvas) {
-    if (!canvas) return;
-    const g = canvas.getContext('2d');
-    const w = (canvas.width = window.innerWidth);
-    const h = (canvas.height = window.innerHeight);
-    const colors = ['#ffc93c', '#ff5a36', '#2fb4ff', '#38d97a', '#ffffff', '#ff5fa8'];
-    const bits = Array.from({ length: Math.min(160, Math.round(w / 4)) }, () => ({
-      x: Math.random() * w, y: -Math.random() * h, vx: (Math.random() - 0.5) * 70, vy: 160 + Math.random() * 220,
-      s: 5 + Math.random() * 7, a: Math.random() * 6, va: (Math.random() - 0.5) * 12,
-      c: colors[Math.floor(Math.random() * colors.length)],
-    }));
-    let last = performance.now();
-    const draw = (now) => {
-      if (!canvas.isConnected || $('#finale').hidden) return;
-      const dt = Math.min(0.05, (now - last) / 1000);
-      last = now;
-      g.clearRect(0, 0, w, h);
-      for (const p of bits) {
-        p.x += p.vx * dt;
-        p.y += p.vy * dt;
-        p.a += p.va * dt;
-        if (p.y > h + 20) p.y = -20;
-        g.save();
-        g.translate(p.x, p.y);
-        g.rotate(p.a);
-        g.fillStyle = p.c;
-        g.fillRect(-p.s / 2, -p.s / 4, p.s, (p.s / 2) * Math.abs(Math.cos(p.a * 2)) + 1);
-        g.restore();
-      }
-      requestAnimationFrame(draw);
-    };
-    requestAnimationFrame(draw);
+    const cols = t.rounds.map((matches, r) => `<div class="round"><h4>${roundName(r, total)}</h4><div class="matches">
+      ${matches.map((m) => `<div class="match">${[m.aId, m.bId].map((id, side) => {
+        let cls = m.bye && !id ? 'bye' : '';
+        if (m.result) cls += id === m.result.winnerId ? ' won' : ' out';
+        return cardHTML(id, cls, m.result ? (side ? m.result.scoreB : m.result.scoreA) : undefined);
+      }).join('')}</div>`).join('')}</div></div>`).join('');
+    return `${cols}<div class="round"><h4>Champ</h4><div class="matches"><div class="match">${cardHTML(t.championId, 'won')}</div></div></div>`;
   }
 
   function renderTourney() {
     const t = S.tourney;
-    if (t.stage === 'finale') {
-      const key = `finale:${S.gameNo}`;
-      if (stageKey !== key) {
-        clearStage();
-        stageKey = key;
-        $$('.flyer').forEach((f) => f.remove());
-        show('tourney');
-        playFinale(t);
-      } else if (S.you === S.hostId && !$('#finale .skip-btn')) {
-        $('#finale').insertAdjacentHTML('beforeend', '<button class="btn ghost skip-btn">Skip ▸▸</button>');
-      }
+    const done = t.stage === 'done';
+    if (!done) viewingBracket = false;
+    const champ = byId(t.championId);
+    if (done && viewingBracket) {
+      Show.hide();
+      show('tourney');
+      $('#round-title').textContent = `${champ.name} wins it all`;
+      setHTML($('#bracket'), bracketHTML(t));
+      setHTML($('#champ-build'), buildHTML(champ, `🏆 ${champ.name}`));
+      setHTML($('#all-builds'), S.players.map((p) => `<button class="rival" data-id="${p.id}" style="--c:${p.color}"><span class="who">${esc(p.name)}</span></button>`).join(''));
       return;
     }
-    show('tourney');
-    $('#finale').hidden = true;
-    const done = t.stage === 'done';
-    $('#results').hidden = !done;
-    $('#matchup').hidden = done;
-    $('#tourney .skip-btn').hidden = done || S.you !== S.hostId;
-    const key = `${t.stage}:${S.gameNo}:${t.current ? `${t.current.r}-${t.current.m}` : ''}`;
-    const fresh = stageKey !== key;
-    if (fresh) {
-      clearStage();
-      stageKey = key;
-      $$('.flyer').forEach((f) => f.remove());
-      $('#personal').hidden = true;
-    }
-    if (t.stage === 'game') {
-      if (fresh) playGameStage(t);
-    } else if (t.stage === 'intro') {
-      $('#round-title').textContent = 'Tournament time';
-      $('#matchup').innerHTML = '<p class="line">Random seeding. Single elimination. No subs.</p>';
-      $('#bracket').innerHTML = bracketHTML(t);
-      if (fresh) Sound.play('buzzer');
-    } else {
-      const champ = byId(t.championId);
-      $('#round-title').textContent = `${champ.name} wins it all`;
-      $('#bracket').innerHTML = bracketHTML(t);
-      setHTML($('#champ-build'), buildHTML(champ, `🏆 ${champ.name}`));
-      $('#again-btn').hidden = S.you !== S.hostId;
-      $('#again-wait').hidden = S.you === S.hostId;
-      setHTML($('#all-builds'), S.players.map((p) => `<button class="rival" data-id="${p.id}" style="--c:${p.color}"><span class="who">${esc(p.name)}</span></button>`).join(''));
-    }
+    show('');
+    Show.render(S, serverNow);
+    const host = S.you === S.hostId;
+    $('#show-skip').hidden = done || !host;
+    $('#show-bar').hidden = !done;
+    $('#again-btn').hidden = !host;
+    $('#again-wait').hidden = host;
+    // Words for screen readers, since the show itself is drawn on a canvas.
+    if (champ) $('#show-live').textContent = `${champ.name} is the champion.`;
   }
 
-  $('#again-btn').addEventListener('click', () => send('again'));
+  $('#again-btn').addEventListener('click', () => { viewingBracket = false; send('again'); });
+  $('#view-btn').addEventListener('click', () => { viewingBracket = true; renderTourney(); window.scrollTo(0, 0); });
+  $('#back-btn').addEventListener('click', () => { viewingBracket = false; renderTourney(); });
   document.addEventListener('click', (e) => {
     if (e.target.closest('.skip-btn')) send('skip');
     const card = e.target.closest('#bracket .bcard[data-id], #all-builds .rival');
@@ -638,9 +409,8 @@
 
   function closeOverlays() {
     $('#modal').hidden = true;
-    $('#personal').hidden = true;
-    $('#finale').hidden = true;
-    $$('.flyer').forEach((f) => f.remove());
+    Show.stop();
+    viewingBracket = false;
     modalId = null;
   }
 
@@ -652,7 +422,7 @@
     window.__state = state; // handy for debugging; contains only what the server sent
     if (prev && prev.phase !== S.phase) window.scrollTo(0, 0);
     if (S.phase === 'lobby' || S.phase === 'auction') {
-      if (!prev || prev.phase !== S.phase) { clearStage(); closeOverlays(); }
+      if (!prev || prev.phase !== S.phase) closeOverlays();
     }
     if (S.phase === 'lobby') renderLobby();
     else if (S.phase === 'auction') renderAuction();

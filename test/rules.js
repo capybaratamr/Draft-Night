@@ -6,7 +6,8 @@ const { io } = require('socket.io-client');
 const { createServer } = require('../server');
 const { PLAYERS, CATEGORIES } = require('../server/players');
 const { T } = require('../server/room');
-const { buildTournament, strength } = require('../server/tournament');
+const SCALE = Number(process.env.TIME_SCALE);
+const { buildTournament, strength, ratingsOf } = require('../server/tournament');
 
 const sleep = (n) => new Promise((r) => setTimeout(r, n));
 let url;
@@ -116,6 +117,22 @@ async function playToEnd(clients) {
     const { you: _y, now: _n, ...first } = s;
     assert.deepStrictEqual(rest, first, 'devices are out of sync');
   }
+}
+
+// Hidden test mode: 8 pretend players, straight to each part of the show.
+async function testMode() {
+  for (const [from, stage] of [['start', 'intro'], ['final', 'walkout'], ['champion', 'finale']]) {
+    const c = client();
+    assert((await c.send('test', { from })).ok);
+    await waitFor(() => c.state && c.state.tourney && c.state.tourney.stage === stage, 3000, `test mode ${from}`);
+    assert.strictEqual(c.state.players.length, 8);
+    await waitFor(() => c.state.phase === 'done', 30000, 'test mode to finish');
+    checkBracket(c.state);
+    assert((await c.send('again')).ok);
+    await waitFor(() => c.state.phase !== 'done', 3000, 'replay');
+    c.socket.disconnect();
+  }
+  console.log('ok - test mode (start, final, champion) and replay');
 }
 
 async function fullGame(n) {
@@ -255,26 +272,38 @@ async function skipAndSolo() {
 }
 
 function poolAndOdds() {
-  assert.strictEqual(PLAYERS.length, 106);
-  assert.strictEqual(new Set(PLAYERS.map((p) => p.name)).size, 106);
+  assert.strictEqual(PLAYERS.length, 356);
+  assert.strictEqual(new Set(PLAYERS.map((p) => p.name.toLowerCase())).size, 356);
+  for (const n of ['Stephon Castle', 'Rajon Rondo', 'DeMar DeRozan', 'Kawhi Leonard']) assert(PLAYERS.some((p) => p.name === n), n);
   assert.strictEqual(CATEGORIES.length, 12);
   assert(PLAYERS.every((p) => p.ratings.length === 12 && p.ratings.every((v) => Number.isInteger(v) && v >= 1 && v <= 99)));
 
   // A clearly better build should usually win, but not always.
   const team = (id, order) => ({ id, name: id, slots: order.map((pid) => ({ pid, price: 1 })) });
+  // Two builds a clear step apart: for each category take the player ranked `rank` there.
+  const used = new Set();
+  const build = (rank) => CATEGORIES.map((_, c) => {
+    const pick = [...PLAYERS].sort((x, y) => y.ratings[c] - x.ratings[c]).slice(rank).find((p) => !used.has(p.id));
+    used.add(pick.id);
+    return pick.id;
+  });
+  const good = team('good', build(40));
+  const weak = team('weak', build(90));
+  const gap = strength(ratingsOf(good)) - strength(ratingsOf(weak));
+  assert(gap > 3 && gap < 9, `test builds are ${gap} apart`);
   const bySum = [...PLAYERS].sort((x, y) => strength(y.ratings) - strength(x.ratings));
-  const good = team('good', bySum.slice(20, 32).map((p) => p.id));
-  const weak = team('weak', bySum.slice(45, 57).map((p) => p.id));
   let wins = 0;
   for (let i = 0; i < 4000; i++) if (buildTournament([good, weak]).championId === 'good') wins++;
   assert(wins > 2600 && wins < 3960, `better build won ${wins}/4000`);
   for (let n = 2; n <= 8; n++) {
     const t = buildTournament(Array.from({ length: n }, (_, i) => team(`t${i}`, bySum.slice(i, i + 12).map((p) => p.id))));
     assert.strictEqual(t.games.length, n - 1);
-    const seconds = (1500 + (n - 1) * 4800 + 8500) / 1000;
-    assert(seconds < 45, `tournament for ${n} takes ${seconds}s`);
   }
-  console.log(`ok - 106 unique players, brackets 2-8, better build wins ${(wins / 40).toFixed(1)}%`);
+  // Longest possible 8-player tournament (every game close), before the champion finale.
+  const sizes = [2, 2, 1, 1, 1];
+  const longest = (T.intro + sizes.length * T.closeBeat + T.walkout) / SCALE / 1000;
+  assert(longest < 75, `tournament takes ${longest}s`);
+  console.log(`ok - 356 unique players, brackets 2-8, better build wins ${(wins / 40).toFixed(1)}%`);
 }
 
 (async () => {
@@ -285,6 +314,7 @@ function poolAndOdds() {
   await simultaneousBids();
   await disconnects();
   await skipAndSolo();
+  await testMode();
   for (const n of [2, 3, 5, 6, 8]) await fullGame(n);
   console.log('ALL RULE TESTS PASSED');
   ioServer.close();

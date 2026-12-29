@@ -120,7 +120,7 @@ Ben Simmons|PG|2010s|82|30 58 8 80 89 76 80 86 18 88 74
 
 const toHeight = (inches) => Math.max(1, Math.min(99, Math.round((inches - 63) * 3.6 + 8)));
 
-const PLAYERS = RAW.trim().split('\n').map((line, id) => {
+const PLAYERS = `${RAW.trim()}\n${require('./players-more').trim()}`.split('\n').map((line, id) => {
   const [name, pos, era, inches, nums] = line.split('|');
   const r = nums.trim().split(/\s+/).map(Number);
   const ratings = [r[0], r[1], toHeight(Number(inches)), ...r.slice(2)];

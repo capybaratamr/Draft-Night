@@ -83,6 +83,18 @@ function createServer() {
       return room.join(socket, name);
     });
 
+    // Hidden test mode (add ?test=1 to the address): 8 pretend players, straight to the tournament.
+    on('test', ({ from }) => {
+      if (rooms.size >= 500) return { error: 'The server is full. Try again soon.' };
+      detach(socket);
+      const code = newCode();
+      const room = new Room(code, io, (c) => rooms.delete(c));
+      rooms.set(code, room);
+      const res = room.join(socket, 'You');
+      room.startTest(['final', 'champion'].includes(from) ? from : 'start');
+      return res;
+    });
+
     on('join', ({ code, name }) => {
       const room = rooms.get(String(code || '').toUpperCase().trim());
       if (!room) return { error: 'No room with that code.' };

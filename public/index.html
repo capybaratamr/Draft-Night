@@ -95,28 +95,39 @@
     <button class="btn ghost skip-btn">Skip ▸▸</button>
   </main>
 
-  <!-- TOURNAMENT + RESULTS -->
+  <!-- BRACKET + BUILDS (opened from the champion screen) -->
   <main id="tourney" class="screen" hidden>
-    <header class="t-head"><h2 id="round-title" class="headline"></h2><button class="btn ghost skip-btn">Skip ▸▸</button></header>
-    <section id="matchup"></section>
+    <header class="t-head"><h2 id="round-title" class="headline"></h2></header>
     <section id="bracket"></section>
-    <section id="results" hidden>
+    <section id="results">
+      <button class="btn primary" id="back-btn">Back to the champion</button>
       <div id="champ-build"></div>
-      <button class="btn primary" id="again-btn">Play again</button>
-      <p id="again-wait" class="muted">Waiting for the host to start another…</p>
       <p class="muted">Everyone’s build</p>
       <div id="all-builds" class="roster-row"></div>
       <button class="btn ghost" id="quit-btn">Leave room</button>
     </section>
   </main>
 
-  <div id="personal" hidden></div>
-  <div id="finale" hidden></div>
+  <!-- TOURNAMENT SHOW -->
+  <div id="show" hidden>
+    <canvas id="show-canvas" aria-label="Tournament"></canvas>
+    <div id="show-cards"></div>
+    <button class="btn ghost skip-btn" id="show-skip">Skip ▸▸</button>
+    <div id="show-bar">
+      <button class="btn primary" id="again-btn">Play again</button>
+      <span id="again-wait">Waiting for the host…</span>
+      <button class="btn ghost" id="view-btn">Bracket</button>
+    </div>
+    <p id="show-live" class="sr" role="status"></p>
+  </div>
+
   <div id="modal" hidden><div class="sheet"><button class="icon-btn close" aria-label="Close">✕</button><div id="modal-body"></div></div></div>
   <div id="toast" hidden></div>
 
   <script src="/socket.io/socket.io.js"></script>
   <script src="sound.js"></script>
+  <script src="fx.js"></script>
+  <script src="show.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
