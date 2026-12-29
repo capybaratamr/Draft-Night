@@ -1,0 +1,295 @@
+'use strict';
+// Rules test: full games over real sockets, sped up. Run with: npm test
+process.env.TIME_SCALE = process.env.TIME_SCALE || '0.03';
+const assert = require('assert');
+const { io } = require('socket.io-client');
+const { createServer } = require('../server');
+const { PLAYERS, CATEGORIES } = require('../server/players');
+const { T } = require('../server/room');
+const { buildTournament, strength } = require('../server/tournament');
+
+const sleep = (n) => new Promise((r) => setTimeout(r, n));
+let url;
+
+function client() {
+  const c = { socket: io(url, { transports: ['websocket'], forceNew: true }), state: null, listeners: [] };
+  c.socket.on('state', (s) => {
+    c.state = s;
+    check(s);
+    c.listeners.forEach((fn) => fn(s));
+  });
+  c.send = (ev, data) => new Promise((r) => c.socket.emit(ev, data || {}, r));
+  return c;
+}
+
+// Invariants that must hold in every message any device receives.
+function check(s) {
+  const owned = [];
+  for (const p of s.players) {
+    const pending = s.lot && s.lot.stage === 'assign' && s.lot.bidderId === p.id;
+    const empty = p.slots.filter((x) => !x).length - (pending ? 1 : 0);
+    assert(p.money >= 0, `${p.name} went below $0`);
+    assert(p.money >= empty, `${p.name} can no longer afford $1 per empty category`);
+    assert.strictEqual(p.maxBid, empty ? p.money - (empty - 1) : 0);
+    p.slots.forEach((x) => x && owned.push(x.name));
+  }
+  assert.strictEqual(new Set(owned).size, owned.length, 'a player was drafted twice');
+  if (s.phase === 'lobby' || s.phase === 'auction') {
+    assert(!/"rating"|"ratings"/.test(JSON.stringify(s)), 'ratings leaked before the reveal');
+  }
+}
+
+const waitFor = async (cond, timeout = 20000, what = 'condition') => {
+  const end = Date.now() + timeout;
+  while (!cond()) {
+    if (Date.now() > end) throw new Error(`Stuck waiting for ${what}`);
+    await sleep(5);
+  }
+};
+
+// A simple automatic "human" that bids, passes and assigns.
+function autoplay(c, style = Math.random) {
+  c.listeners.push((s) => {
+    const lot = s.lot;
+    if (s.phase !== 'auction' || !lot) return;
+    const me = s.players.find((p) => p.id === s.you);
+    if (lot.stage === 'assign' && lot.bidderId === s.you) {
+      if (style() < 0.05) return; // sometimes let the clock run out
+      const open = me.slots.map((x, i) => (x ? -1 : i)).filter((i) => i >= 0);
+      c.send('assign', { seq: lot.seq, category: open[Math.floor(style() * open.length)] });
+    } else if (lot.stage === 'bidding' && lot.bidderId !== s.you && me.maxBid > lot.bid && !lot.passed.includes(s.you)) {
+      setTimeout(() => {
+        const r = style();
+        if (r < 0.3) c.send('bid', { seq: lot.seq, amount: lot.bid + [1, 2, 5][Math.floor(style() * 3)] });
+        else if (r < 0.93) c.send('pass', { seq: lot.seq });
+      }, style() * 15);
+    }
+  });
+}
+
+async function lobby(n) {
+  const clients = Array.from({ length: n }, client);
+  const made = await clients[0].send('create', { name: 'P1' });
+  clients[0].token = made.token;
+  for (let i = 1; i < n; i++) {
+    const res = await clients[i].send('join', { code: made.code.toLowerCase(), name: `P${i + 1}` });
+    assert(res.ok, res.error);
+    clients[i].token = res.token;
+  }
+  await waitFor(() => clients[0].state && clients[0].state.players.length === n, 3000, 'lobby');
+  return { clients, code: made.code };
+}
+
+function checkBracket(s) {
+  const n = s.players.length;
+  const t = s.tourney;
+  const size = 2 ** Math.ceil(Math.log2(n));
+  assert.strictEqual(t.rounds[0].length, size / 2);
+  assert.strictEqual(t.rounds[0].filter((m) => m.bye).length, size - n);
+  let games = 0;
+  t.rounds.forEach((round, r) => round.forEach((m, i) => {
+    if (m.bye) return;
+    games++;
+    const res = m.result;
+    assert(res && res.line);
+    const [win, lose] = res.winnerId === m.aId ? [res.scoreA, res.scoreB] : [res.scoreB, res.scoreA];
+    assert(win > lose && lose >= 78 && win <= 160, `odd score ${win}-${lose}`);
+    if (r + 1 < t.rounds.length) {
+      const next = t.rounds[r + 1][Math.floor(i / 2)];
+      assert.strictEqual(i % 2 ? next.bId : next.aId, res.winnerId);
+    } else assert.strictEqual(t.championId, res.winnerId);
+  }));
+  assert.strictEqual(games, n - 1);
+}
+
+async function playToEnd(clients) {
+  await waitFor(() => clients[0].state.phase === 'done', 120000, 'the end of the game');
+  await sleep(50);
+  const s = clients[0].state;
+  for (const p of s.players) {
+    assert.strictEqual(p.slots.filter(Boolean).length, 12, `${p.name} has empty categories`);
+    assert(p.slots.every((x) => x.rating >= 1 && x.rating <= 99));
+  }
+  checkBracket(s);
+  for (const c of clients.filter((x) => x.socket.connected)) {
+    const { you, now, ...rest } = c.state;
+    const { you: _y, now: _n, ...first } = s;
+    assert.deepStrictEqual(rest, first, 'devices are out of sync');
+  }
+}
+
+async function fullGame(n) {
+  const { clients } = await lobby(n);
+  clients.forEach((c) => autoplay(c));
+  assert((await clients[1].send('start')).error, 'non-host started the game');
+  assert((await clients[0].send('start')).ok);
+  await playToEnd(clients);
+  if (n === 3) {
+    // The champion leaving the results screen must not break it for everyone else.
+    const champion = clients[0].state.tourney.championId;
+    const leaver = clients.findIndex((c, i) => i > 0 && c.state.you === champion);
+    const gone = clients.splice(leaver > 0 ? leaver : 2, 1)[0];
+    const goneId = gone.state.you;
+    await gone.send('leave');
+    await waitFor(() => clients[0].state.players.find((p) => p.id === goneId).bot, 3000, 'leaver marked');
+    assert(clients[0].state.players.some((p) => p.id === clients[0].state.tourney.championId));
+    gone.socket.disconnect();
+    n = 2;
+  }
+  // Play Again keeps the room, players and resets money.
+  assert((await clients[0].send('again')).ok);
+  await waitFor(() => clients.every((c) => c.state.phase === 'lobby'), 3000, 'lobby after play again');
+  assert(clients[0].state.players.every((p) => p.money === 35 && p.slots.every((x) => !x)));
+  assert.strictEqual(clients[0].state.players.length, n);
+  clients.forEach((c) => c.socket.disconnect());
+  console.log(`ok - full game (${n} seats at the end)`);
+}
+
+async function simultaneousBids() {
+  const { clients } = await lobby(3);
+  await clients[0].send('start');
+  await waitFor(() => clients.every((c) => c.state.lot), 3000, 'first lot');
+  const { seq } = clients[0].state.lot;
+  const results = await Promise.all(clients.slice(0, 2).map((c) => c.send('bid', { seq, amount: 4 })));
+  assert.strictEqual(results.filter((r) => r.ok).length, 1, 'exactly one of two equal bids must win');
+  assert(results.find((r) => r.error).error.startsWith('Beaten to it'));
+  await waitFor(() => clients[2].state.lot.bid === 4, 2000, 'bid to reach everyone');
+  // Bad input is refused.
+  const max = 35 - 11;
+  for (const amount of [max + 1, 4.5, -1, 0, '30', null]) {
+    assert((await clients[2].send('bid', { seq, amount })).error, `accepted bid ${amount}`);
+  }
+  assert((await clients[2].send('assign', { seq, category: 0 })).error);
+  // Everyone else passing ends the countdown early.
+  const holder = clients[2].state.lot.bidderId;
+  const started = Date.now();
+  await Promise.all(clients.filter((c) => c.state.you !== holder).map((c) => c.send('pass', { seq })));
+  await waitFor(() => clients[0].state.lot.stage === 'assign', 3000, 'early close');
+  assert(Date.now() - started < T.bid, 'pass did not skip the countdown');
+  // Nobody bids: the player goes to the back of the line.
+  await waitFor(() => clients[0].state.lot.seq > seq && clients[0].state.lot.stage === 'bidding', 8000, 'next lot');
+  const lot = clients[0].state.lot;
+  await waitFor(() => clients[0].state.lot.stage === 'unsold', 3000, 'unsold');
+  assert.strictEqual(clients[0].state.lot.seq, lot.seq);
+  clients.forEach((c) => c.socket.disconnect());
+  console.log('ok - simultaneous bids, bad input, pass to skip, unsold');
+}
+
+async function disconnects() {
+  const { clients, code } = await lobby(3);
+  const [host, quitter, other] = clients;
+  autoplay(host);
+  autoplay(other);
+  await host.send('start');
+  await waitFor(() => quitter.state.lot, 3000, 'lot');
+  const { seq } = quitter.state.lot;
+  const quitterId = quitter.state.you;
+  await quitter.send('bid', { seq, amount: 24 }); // buy the first player
+  await waitFor(() => host.state.lot.stage === 'assign', 3000, 'assign');
+  await quitter.send('assign', { seq, category: 3 });
+  await waitFor(() => host.state.players.find((p) => p.id === quitterId).slots[3], 3000, 'slot filled');
+
+  // Refresh: a new socket with the same token gets the same seat, money and picks.
+  quitter.socket.disconnect();
+  await waitFor(() => !host.state.players.find((p) => p.id === quitterId).connected, 3000, 'drop');
+  const again = client();
+  assert((await again.send('rejoin', { code, token: quitter.token, strong: true })).ok);
+  await waitFor(() => again.state, 3000, 'state after rejoin');
+  const seat = again.state.players.find((p) => p.id === quitterId);
+  assert.strictEqual(seat.money, 11);
+  assert(seat.slots[3] && !seat.bot);
+  console.log('ok - refresh mid-auction keeps the seat');
+
+  // Host leaves for good: someone else becomes host and a bot plays the seat.
+  const hostId = host.state.you;
+  host.socket.disconnect();
+  await waitFor(() => other.state.hostId !== hostId, T.hostAfter + 2000, 'new host');
+  await waitFor(() => other.state.players.find((p) => p.id === hostId).bot, T.botAfter + 2000, 'bot takeover');
+  console.log('ok - host handoff and bot takeover');
+
+  // The other two leave too, except one: the bot seats must still finish the draft.
+  autoplay(again);
+  again.socket.disconnect();
+  await waitFor(() => other.state.phase === 'done', 120000, 'finish with bots');
+  assert(other.state.players.every((p) => p.slots.every(Boolean)), 'bot seats unfinished');
+  checkBracket(other.state);
+  assert((await other.send('again')).ok);
+  await waitFor(() => other.state.phase === 'lobby', 3000, 'lobby');
+  assert.strictEqual(other.state.players.length, 1, 'bot seats should be cleared on play again');
+  other.socket.disconnect();
+  console.log('ok - game finishes after players leave for good');
+}
+
+async function skipAndSolo() {
+  const { clients } = await lobby(2);
+  const [a, b] = clients;
+  await a.send('start');
+  // A buys with everything it may spend, so A finishes slowly while B passes: forces $1 solo picks.
+  let soloSeen = 0;
+  for (const c of clients) {
+    c.listeners.push((s) => {
+      const lot = s.lot;
+      if (s.phase !== 'auction' || !lot) return;
+      if (lot.stage === 'solo' && c === b) soloSeen++;
+      const me = s.players.find((p) => p.id === s.you);
+      if (lot.stage === 'assign' && lot.bidderId === s.you) {
+        c.send('assign', { seq: lot.seq, category: me.slots.findIndex((x) => !x) });
+      } else if (lot.stage === 'bidding' && c === a && lot.bidderId !== s.you && me.maxBid > lot.bid) {
+        c.send('bid', { seq: lot.seq, amount: lot.bid + 1 });
+      } else if (lot.stage === 'bidding' && c === b && !lot.passed.includes(s.you) && me.maxBid > lot.bid) {
+        c.send('pass', { seq: lot.seq });
+      }
+    });
+  }
+  await waitFor(() => a.state.phase === 'reveal', 60000, 'reveal');
+  assert(soloSeen >= 12, 'last player should get $1 picks');
+  assert.strictEqual(a.state.players.find((p) => p.id === b.state.you).money, 23);
+  assert(!a.state.tourney, 'results sent early');
+  assert((await b.send('skip')).error);
+  assert((await a.send('skip')).ok);
+  await waitFor(() => b.state.phase === 'finale', 3000, 'finale');
+  await a.send('skip');
+  await waitFor(() => b.state.phase === 'done', 3000, 'done');
+  clients.forEach((c) => c.socket.disconnect());
+  console.log('ok - $1 picks for the last player, host skip');
+}
+
+function poolAndOdds() {
+  assert.strictEqual(PLAYERS.length, 106);
+  assert.strictEqual(new Set(PLAYERS.map((p) => p.name)).size, 106);
+  assert.strictEqual(CATEGORIES.length, 12);
+  assert(PLAYERS.every((p) => p.ratings.length === 12 && p.ratings.every((v) => Number.isInteger(v) && v >= 1 && v <= 99)));
+
+  // A clearly better build should usually win, but not always.
+  const team = (id, order) => ({ id, name: id, slots: order.map((pid) => ({ pid, price: 1 })) });
+  const bySum = [...PLAYERS].sort((x, y) => strength(y.ratings) - strength(x.ratings));
+  const good = team('good', bySum.slice(20, 32).map((p) => p.id));
+  const weak = team('weak', bySum.slice(45, 57).map((p) => p.id));
+  let wins = 0;
+  for (let i = 0; i < 4000; i++) if (buildTournament([good, weak]).championId === 'good') wins++;
+  assert(wins > 2600 && wins < 3960, `better build won ${wins}/4000`);
+  for (let n = 2; n <= 8; n++) {
+    const t = buildTournament(Array.from({ length: n }, (_, i) => team(`t${i}`, bySum.slice(i, i + 12).map((p) => p.id))));
+    assert.strictEqual(t.games.length, n - 1);
+    const seconds = (1500 + (n - 1) * 4800 + 8500) / 1000;
+    assert(seconds < 45, `tournament for ${n} takes ${seconds}s`);
+  }
+  console.log(`ok - 106 unique players, brackets 2-8, better build wins ${(wins / 40).toFixed(1)}%`);
+}
+
+(async () => {
+  const { server, io: ioServer } = createServer();
+  await new Promise((r) => server.listen(0, r));
+  url = `http://localhost:${server.address().port}`;
+  poolAndOdds();
+  await simultaneousBids();
+  await disconnects();
+  await skipAndSolo();
+  for (const n of [2, 3, 5, 6, 8]) await fullGame(n);
+  console.log('ALL RULE TESTS PASSED');
+  ioServer.close();
+  process.exit(0);
+})().catch((err) => {
+  console.error('FAILED:', err.message);
+  process.exit(1);
+});

@@ -1,0 +1,21 @@
+{
+  "name": "bball-auction-draft",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Online multiplayer basketball auction draft game",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "test": "node test/rules.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "socket.io": "^4.8.1"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.66.1",
+    "socket.io-client": "^4.8.4"
+  }
+}

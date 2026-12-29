@@ -1,0 +1,559 @@
+'use strict';
+// One game room. The server owns every rule: timers, bids, money, order and results.
+const crypto = require('crypto');
+const { PLAYERS, CATEGORIES } = require('./players');
+const { buildTournament, shuffle } = require('./tournament');
+
+// TIME_SCALE < 1 speeds everything up for automated tests. Leave it unset in production.
+const SCALE = Number(process.env.TIME_SCALE) > 0 ? Number(process.env.TIME_SCALE) : 1;
+const ms = (n) => Math.round(n * SCALE);
+
+const T = {
+  bid: ms(7000),
+  assign: ms(15000),
+  sold: ms(1800),
+  unsold: ms(1500),
+  solo: ms(1600),
+  reveal: ms(7000),
+  intro: ms(1500),
+  game: ms(4800),
+  finale: ms(8500),
+  botAfter: ms(60000),
+  hostAfter: ms(4000),
+};
+
+const START_MONEY = 35;
+const MAX_PLAYERS = 8;
+const COLORS = ['#ff5a36', '#2fb4ff', '#38d97a', '#ffc93c', '#b274ff', '#ff5fa8', '#21e0d0', '#f2f2f2'];
+
+class Room {
+  constructor(code, io, onEmpty) {
+    this.code = code;
+    this.io = io;
+    this.onEmpty = onEmpty;
+    this.players = [];
+    this.hostId = null;
+    this.phase = 'lobby';
+    this.queue = [];
+    this.lot = null;
+    this.lotSeq = 0;
+    this.tourney = null;
+    this.timer = null; // the single "what happens next" timer
+    this.botTimers = [];
+    this.hostTimer = null;
+    this.idleTimer = null;
+    this.gameNo = 0;
+  }
+
+  // ---------- membership ----------
+
+  get(id) { return this.players.find((p) => p.id === id); }
+
+  uniqueName(raw) {
+    const base = String(raw || '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 14) || 'Player';
+    let name = base;
+    for (let n = 2; this.players.some((p) => p.name.toLowerCase() === name.toLowerCase()); n++) {
+      name = `${base.slice(0, 12)} ${n}`;
+    }
+    return name;
+  }
+
+  join(socket, rawName) {
+    if (this.phase !== 'lobby') return { error: 'That game has already started.' };
+    if (this.players.length >= MAX_PLAYERS) return { error: 'That room is full (8 players).' };
+    const color = COLORS.find((c) => !this.players.some((p) => p.color === c));
+    const player = {
+      id: crypto.randomBytes(5).toString('hex'),
+      token: crypto.randomBytes(16).toString('hex'),
+      name: this.uniqueName(rawName),
+      color,
+      money: START_MONEY,
+      slots: Array(12).fill(null),
+      socketId: null,
+      connected: false,
+      bot: false,
+      awayTimer: null,
+    };
+    this.players.push(player);
+    this.attach(socket, player);
+    return { ok: true, code: this.code, token: player.token, id: player.id };
+  }
+
+  // Reclaim a seat after a refresh or dropped connection.
+  // strong = same browser tab, so it may take over a socket that hasn't timed out yet.
+  rejoin(socket, token, strong) {
+    const player = this.players.find((p) => p.token === token);
+    if (!player) return { error: 'Your seat in that room is gone.' };
+    if (player.connected && player.socketId !== socket.id) {
+      if (!strong) return { error: 'That seat is already in use on another screen.' };
+      const old = this.io.sockets.sockets.get(player.socketId);
+      if (old) {
+        old.data.room = null;
+        old.data.playerId = null;
+        old.leave(this.code);
+        old.emit('kicked', 'You opened this game somewhere else.');
+      }
+    }
+    this.attach(socket, player);
+    return { ok: true, code: this.code, token: player.token, id: player.id };
+  }
+
+  attach(socket, player) {
+    clearTimeout(player.awayTimer);
+    clearTimeout(this.idleTimer);
+    const wasBot = player.bot;
+    player.socketId = socket.id;
+    player.connected = true;
+    player.bot = false;
+    socket.data.room = this.code;
+    socket.data.playerId = player.id;
+    socket.join(this.code);
+    const host = this.get(this.hostId);
+    if (!host || (!host.connected && !this.hostTimer)) this.hostId = player.id;
+    if (wasBot) this.scheduleBots();
+    this.broadcast();
+  }
+
+  disconnect(playerId, socketId) {
+    const player = this.get(playerId);
+    if (!player || player.socketId !== socketId) return;
+    player.connected = false;
+    player.socketId = null;
+    clearTimeout(player.awayTimer);
+    player.awayTimer = setTimeout(() => this.away(player), T.botAfter);
+    if (this.hostId === player.id) this.scheduleHostHandoff();
+    this.checkIdle();
+    this.broadcast();
+  }
+
+  // The player tapped "Leave room".
+  quit(playerId, socketId) {
+    if (this.phase === 'lobby') return this.remove(playerId);
+    this.disconnect(playerId, socketId);
+    const player = this.get(playerId);
+    // Their name stays on the results screen; Play Again clears the seat.
+    if (player && this.phase === 'done') {
+      player.bot = true;
+      this.broadcast();
+    }
+  }
+
+  // Gone for more than 60 seconds.
+  away(player) {
+    if (player.connected) return;
+    if (this.phase === 'lobby') return this.remove(player.id);
+    player.bot = true;
+    this.broadcast();
+    this.scheduleBots();
+  }
+
+  remove(playerId) {
+    const player = this.get(playerId);
+    if (!player) return;
+    clearTimeout(player.awayTimer);
+    this.players = this.players.filter((p) => p !== player);
+    if (this.hostId === player.id) this.pickHost();
+    if (!this.players.length) return this.destroy();
+    this.checkIdle();
+    this.broadcast();
+  }
+
+  scheduleHostHandoff() {
+    clearTimeout(this.hostTimer);
+    this.hostTimer = setTimeout(() => {
+      this.hostTimer = null;
+      const host = this.get(this.hostId);
+      if (host && host.connected) return;
+      this.pickHost();
+      this.broadcast();
+    }, T.hostAfter);
+  }
+
+  pickHost() {
+    const next = this.players.find((p) => p.connected) || this.players[0];
+    this.hostId = next ? next.id : null;
+  }
+
+  checkIdle() {
+    clearTimeout(this.idleTimer);
+    if (this.players.some((p) => p.connected)) return;
+    this.idleTimer = setTimeout(() => this.destroy(), 10 * 60 * 1000);
+  }
+
+  destroy() {
+    clearTimeout(this.timer);
+    clearTimeout(this.hostTimer);
+    clearTimeout(this.idleTimer);
+    this.clearBots();
+    this.players.forEach((p) => clearTimeout(p.awayTimer));
+    this.onEmpty(this.code);
+  }
+
+  later(delay, fn) {
+    clearTimeout(this.timer);
+    this.timer = setTimeout(fn, delay);
+  }
+
+  // ---------- auction ----------
+
+  empties(p) { return p.slots.filter((s) => !s).length; }
+
+  // Keeps $1 back for every other category still to fill.
+  maxBid(p) {
+    // A player already paid for but not yet placed counts as a filled category.
+    const pending = this.lot && this.lot.stage === 'assign' && this.lot.bidderId === p.id;
+    const e = this.empties(p) - (pending ? 1 : 0);
+    return e === 0 ? 0 : p.money - (e - 1);
+  }
+
+  canOutbid(p) {
+    const lot = this.lot;
+    return this.empties(p) > 0 && p.id !== lot.bidderId && this.maxBid(p) > lot.bid;
+  }
+
+  start(playerId) {
+    if (playerId !== this.hostId) return { error: 'Only the host can start.' };
+    if (this.phase !== 'lobby') return { error: 'Already started.' };
+    if (this.players.length < 2) return { error: 'You need at least 2 players.' };
+    this.phase = 'auction';
+    this.gameNo++;
+    this.tourney = null;
+    this.players.forEach((p) => {
+      p.money = START_MONEY;
+      p.slots = Array(12).fill(null);
+    });
+    this.queue = shuffle(PLAYERS.map((p) => p.id));
+    this.nextLot();
+    return { ok: true };
+  }
+
+  nextLot() {
+    this.clearBots();
+    const unfinished = this.players.filter((p) => this.empties(p) > 0);
+    if (!unfinished.length) return this.startReveal();
+    const pid = this.queue.shift();
+    this.lot = {
+      seq: ++this.lotSeq,
+      pid,
+      stage: 'bidding',
+      bid: 0,
+      bidderId: null,
+      passed: new Set(),
+      category: null,
+      auto: false,
+      deadline: 0,
+      duration: 0,
+      want: new Map(), // bot price limits for this player
+    };
+    if (unfinished.length === 1) {
+      // Last person standing gets every new player for $1.
+      const solo = unfinished[0];
+      this.lot.stage = 'solo';
+      this.lot.bid = 1;
+      this.lot.bidderId = solo.id;
+      this.setClock(T.solo);
+      this.later(T.solo, () => this.closeLot());
+      this.broadcast();
+      return;
+    }
+    this.setClock(T.bid);
+    this.later(T.bid, () => this.closeLot());
+    this.broadcast();
+    this.scheduleBots();
+  }
+
+  setClock(duration) {
+    this.lot.duration = duration;
+    this.lot.deadline = Date.now() + duration;
+  }
+
+  bid(playerId, seq, amount) {
+    const p = this.get(playerId);
+    const lot = this.lot;
+    if (!p || this.phase !== 'auction' || !lot || lot.stage !== 'bidding' || lot.seq !== seq) {
+      return { error: 'Too late.' };
+    }
+    if (Date.now() > lot.deadline) return { error: 'Too late.' };
+    if (!Number.isInteger(amount) || amount < 1) return { error: 'Bids are whole dollars.' };
+    if (this.empties(p) === 0) return { error: 'Your build is full.' };
+    if (lot.bidderId === p.id) return { error: 'You already have the high bid.' };
+    // First bid to arrive wins a tie: a second bid for the same amount is no longer higher.
+    if (amount <= lot.bid) return { error: `Beaten to it. Bid is $${lot.bid}.` };
+    if (amount > this.maxBid(p)) return { error: `Your max bid is $${this.maxBid(p)}.` };
+    lot.bid = amount;
+    lot.bidderId = p.id;
+    lot.passed.clear();
+    this.setClock(T.bid);
+    this.later(T.bid, () => this.closeLot());
+    if (this.allPassed()) return this.closeLot(), { ok: true };
+    this.broadcast();
+    this.scheduleBots();
+    return { ok: true };
+  }
+
+  pass(playerId, seq) {
+    const p = this.get(playerId);
+    const lot = this.lot;
+    if (!p || this.phase !== 'auction' || !lot || lot.stage !== 'bidding' || lot.seq !== seq) {
+      return { error: 'Too late.' };
+    }
+    if (!this.canOutbid(p)) return { error: 'Nothing to pass on.' };
+    lot.passed.add(p.id);
+    if (this.allPassed()) this.closeLot();
+    else this.broadcast();
+    return { ok: true };
+  }
+
+  // True when everyone who can still bid has passed (or nobody can).
+  allPassed() {
+    return this.players.every((p) => !this.canOutbid(p) || this.lot.passed.has(p.id));
+  }
+
+  closeLot() {
+    const lot = this.lot;
+    if (!lot || (lot.stage !== 'bidding' && lot.stage !== 'solo')) return;
+    this.clearBots();
+    const winner = lot.bidderId && this.get(lot.bidderId);
+    if (!winner) {
+      this.queue.push(lot.pid);
+      lot.stage = 'unsold';
+      this.setClock(T.unsold);
+      this.later(T.unsold, () => this.nextLot());
+      this.broadcast();
+      return;
+    }
+    winner.money -= lot.bid;
+    lot.stage = 'assign';
+    this.setClock(T.assign);
+    this.later(T.assign, () => {
+      const open = winner.slots.map((s, i) => (s ? -1 : i)).filter((i) => i >= 0);
+      this.place(winner, open[Math.floor(Math.random() * open.length)], true);
+    });
+    this.broadcast();
+    this.scheduleBots();
+  }
+
+  assign(playerId, seq, category) {
+    const p = this.get(playerId);
+    const lot = this.lot;
+    if (!p || this.phase !== 'auction' || !lot || lot.stage !== 'assign' || lot.seq !== seq || lot.bidderId !== p.id) {
+      return { error: 'Too late.' };
+    }
+    if (!Number.isInteger(category) || category < 0 || category > 11) return { error: 'Pick a category.' };
+    if (p.slots[category]) return { error: 'That category is already filled.' };
+    this.place(p, category, false);
+    return { ok: true };
+  }
+
+  place(p, category, auto) {
+    const lot = this.lot;
+    if (lot.stage !== 'assign') return;
+    this.clearBots();
+    p.slots[category] = { pid: lot.pid, price: lot.bid };
+    lot.stage = 'sold';
+    lot.category = category;
+    lot.auto = auto;
+    this.setClock(T.sold);
+    this.later(T.sold, () => this.nextLot());
+    this.broadcast();
+  }
+
+  // ---------- stand-in bot ----------
+
+  clearBots() {
+    this.botTimers.forEach(clearTimeout);
+    this.botTimers = [];
+  }
+
+  scheduleBots() {
+    this.clearBots();
+    const lot = this.lot;
+    if (this.phase !== 'auction' || !lot) return;
+    for (const bot of this.players.filter((p) => p.bot)) {
+      if (lot.stage === 'bidding' && this.canOutbid(bot) && !lot.passed.has(bot.id)) {
+        const delay = ms(900 + Math.random() * 2200);
+        this.botTimers.push(setTimeout(() => this.botBid(bot, lot.seq), delay));
+      } else if (lot.stage === 'assign' && lot.bidderId === bot.id) {
+        this.botTimers.push(setTimeout(() => this.botAssign(bot, lot.seq), ms(1500)));
+      }
+    }
+  }
+
+  botBid(bot, seq) {
+    const lot = this.lot;
+    if (!bot.bot || !lot || lot.seq !== seq || lot.stage !== 'bidding' || !this.canOutbid(bot)) return;
+    if (!lot.want.has(bot.id)) {
+      // Spend roughly an even share of the budget, with some variety.
+      const share = bot.money / this.empties(bot);
+      lot.want.set(bot.id, Math.max(1, Math.round(share * (0.4 + Math.random() * 1.3))));
+    }
+    const next = lot.bid + 1;
+    if (next <= Math.min(lot.want.get(bot.id), this.maxBid(bot))) this.bid(bot.id, seq, next);
+    else this.pass(bot.id, seq);
+  }
+
+  botAssign(bot, seq) {
+    const lot = this.lot;
+    if (!bot.bot || !lot || lot.seq !== seq || lot.stage !== 'assign') return;
+    const ratings = PLAYERS[lot.pid].ratings;
+    let best = -1;
+    let bestScore = -Infinity;
+    bot.slots.forEach((slot, i) => {
+      const score = ratings[i] + Math.random() * 30;
+      if (!slot && score > bestScore) [best, bestScore] = [i, score];
+    });
+    this.place(bot, best, false);
+  }
+
+  // ---------- reveal + tournament ----------
+
+  startReveal() {
+    this.phase = 'reveal';
+    this.lot = null;
+    this.tourney = { ...buildTournament(this.players), current: -1, stage: 'reveal', stageStart: 0, duration: 0 };
+    this.tourStage('reveal', T.reveal, () => {
+      this.phase = 'tournament';
+      this.tourStage('intro', T.intro, () => this.playGame(0));
+    });
+  }
+
+  tourStage(stage, duration, next) {
+    Object.assign(this.tourney, { stage, stageStart: Date.now(), duration });
+    if (next) this.later(duration, next);
+    this.broadcast();
+  }
+
+  playGame(index) {
+    if (index >= this.tourney.games.length) return this.startFinale();
+    this.tourney.current = index;
+    this.tourStage('game', T.game, () => this.playGame(index + 1));
+  }
+
+  startFinale() {
+    this.phase = 'finale';
+    this.tourney.current = this.tourney.games.length;
+    this.tourStage('finale', T.finale, () => this.finish());
+  }
+
+  finish() {
+    clearTimeout(this.timer);
+    this.phase = 'done';
+    this.tourney.current = this.tourney.games.length;
+    this.tourStage('done', 0, null);
+  }
+
+  skip(playerId) {
+    if (playerId !== this.hostId) return { error: 'Only the host can skip.' };
+    if (this.phase === 'reveal' || this.phase === 'tournament') this.startFinale();
+    else if (this.phase === 'finale') this.finish();
+    else return { error: 'Nothing to skip.' };
+    return { ok: true };
+  }
+
+  again(playerId) {
+    if (playerId !== this.hostId) return { error: 'Only the host can restart.' };
+    if (this.phase !== 'done') return { error: 'The game is still going.' };
+    clearTimeout(this.timer);
+    this.clearBots();
+    this.phase = 'lobby';
+    this.lot = null;
+    this.tourney = null;
+    this.players.filter((p) => p.bot).forEach((p) => clearTimeout(p.awayTimer));
+    this.players = this.players.filter((p) => !p.bot);
+    this.players.forEach((p) => {
+      p.money = START_MONEY;
+      p.slots = Array(12).fill(null);
+      if (!p.connected) {
+        clearTimeout(p.awayTimer);
+        p.awayTimer = setTimeout(() => this.away(p), T.botAfter);
+      }
+    });
+    this.broadcast();
+    return { ok: true };
+  }
+
+  // ---------- what devices are allowed to see ----------
+
+  snapshot() {
+    const revealed = ['reveal', 'tournament', 'finale', 'done'].includes(this.phase);
+    const card = (pid) => ({ name: PLAYERS[pid].name, pos: PLAYERS[pid].pos, era: PLAYERS[pid].era });
+    const state = {
+      code: this.code,
+      phase: this.phase,
+      gameNo: this.gameNo,
+      hostId: this.hostId,
+      categories: CATEGORIES,
+      now: Date.now(),
+      players: this.players.map((p) => ({
+        id: p.id,
+        name: p.name,
+        color: p.color,
+        connected: p.connected,
+        bot: p.bot,
+        money: p.money,
+        maxBid: this.maxBid(p),
+        slots: p.slots.map((s, i) => {
+          if (!s) return null;
+          const slot = { ...card(s.pid), price: s.price };
+          if (revealed) slot.rating = PLAYERS[s.pid].ratings[i]; // never sent before the reveal
+          return slot;
+        }),
+      })),
+      lot: null,
+      tourney: null,
+      revealEnds: this.phase === 'reveal' ? this.tourney.stageStart + this.tourney.duration : 0,
+    };
+    const lot = this.lot;
+    if (lot) {
+      state.lot = {
+        seq: lot.seq,
+        stage: lot.stage,
+        player: card(lot.pid),
+        bid: lot.bid,
+        bidderId: lot.bidderId,
+        passed: [...lot.passed],
+        category: lot.category,
+        auto: lot.auto,
+        deadline: lot.deadline,
+        duration: lot.duration,
+      };
+    }
+    const t = this.tourney;
+    if (t && this.phase !== 'reveal') {
+      // Results are only sent once their game has started.
+      const shown = new Set(t.games.slice(0, t.current + 1).map((g) => `${g.r}:${g.m}`));
+      const finished = new Set(
+        t.games.slice(0, t.stage === 'game' ? t.current : t.current + 1).map((g) => `${g.r}:${g.m}`),
+      );
+      const all = this.phase === 'finale' || this.phase === 'done';
+      const known = (r, m) => all || t.rounds[r][m].bye || finished.has(`${r}:${m}`);
+      state.tourney = {
+        stage: t.stage,
+        stageStart: t.stageStart,
+        duration: t.duration,
+        current: t.stage === 'game' ? t.games[t.current] : null,
+        championId: all ? t.championId : null,
+        rounds: t.rounds.map((matches, r) => matches.map((match, m) => {
+          // A later-round spot stays blank until the game that feeds it is over.
+          const feeder = (side, id) => (r === 0 || known(r - 1, 2 * m + side) ? id : null);
+          return {
+            aId: feeder(0, match.aId),
+            bId: feeder(1, match.bId),
+            bye: match.bye,
+            result: match.result && (all || shown.has(`${r}:${m}`)) ? match.result : null,
+          };
+        })),
+      };
+    }
+    return state;
+  }
+
+  broadcast() {
+    const state = this.snapshot();
+    for (const p of this.players) {
+      if (p.socketId) this.io.to(p.socketId).emit('state', { ...state, you: p.id });
+    }
+  }
+}
+
+module.exports = { Room, T, COLORS };
