@@ -1,5 +1,6 @@
 'use strict';
 const { PLAYERS, CATEGORIES } = require('./players');
+const { chemistry, ALL_CATS } = require('./party');
 
 // How much each category counts toward a build's overall strength.
 const WEIGHTS = {
@@ -7,11 +8,13 @@ const WEIGHTS = {
   Dunking: 0.6, Build: 0.8, Athleticism: 1.0, Clutchness: 0.8, Defense: 1.2, Teammates: 1.0,
 };
 const W = CATEGORIES.map((c) => WEIGHTS[c]);
-const W_SUM = W.reduce((a, b) => a + b, 0);
 const CLUTCH = CATEGORIES.indexOf('Clutchness');
 
 const ratingsOf = (player) => player.slots.map((s, i) => (s ? PLAYERS[s.pid].ratings[i] : 1));
-const strength = (r) => r.reduce((sum, v, i) => sum + v * W[i], 0) / W_SUM;
+// `cats` are the categories in play (all 12, or 6 in a short draft).
+const strength = (r, cats = ALL_CATS) => cats.reduce((sum, i) => sum + r[i] * W[i], 0) / cats.reduce((sum, i) => sum + W[i], 0);
+// Overall power of a build, including its chemistry boost.
+const power = (player, cats = ALL_CATS) => strength(ratingsOf(player), cats) + chemistry(player.slots, cats).bonus;
 
 function shuffle(list, rand = Math.random) {
   const a = list.slice();
@@ -38,11 +41,11 @@ function seedOrder(size) {
   return order;
 }
 
-function simulateGame(a, b, rand = Math.random) {
+function simulateGame(a, b, rand = Math.random, cats = ALL_CATS) {
   const ra = ratingsOf(a);
   const rb = ratingsOf(b);
-  const sa = strength(ra);
-  const sb = strength(rb);
+  const sa = power(a, cats);
+  const sb = power(b, cats);
 
   // Positive margin means `a` wins. Skill gap counts most, then luck.
   let margin = (sa - sb) * 1.7 + gaussian(rand) * 7.5;
@@ -62,16 +65,16 @@ function simulateGame(a, b, rand = Math.random) {
 
   const winner = aWins ? a : b;
   const loser = aWins ? b : a;
-  return { scoreA, scoreB, winnerId: winner.id, line: decidingLine(winner, loser, gap, rand) };
+  return { scoreA, scoreB, winnerId: winner.id, line: decidingLine(winner, loser, gap, rand, cats) };
 }
 
-function decidingLine(winner, loser, gap, rand) {
+function decidingLine(winner, loser, gap, rand, cats) {
   const w = ratingsOf(winner);
   const l = ratingsOf(loser);
   const star = (p, i) => (p.slots[i] ? PLAYERS[p.slots[i].pid].name : '?');
-  const edges = CATEGORIES.map((c, i) => ({ c, i, edge: (w[i] - l[i]) * W[i] })).sort((x, y) => y.edge - x.edge);
+  const edges = cats.map((i) => ({ c: CATEGORIES[i], i, edge: (w[i] - l[i]) * W[i] })).sort((x, y) => y.edge - x.edge);
   const best = edges[0];
-  const upset = strength(w) < strength(l) - 1;
+  const upset = power(winner, cats) < power(loser, cats) - 1;
 
   if (gap <= 5 && w[CLUTCH] > l[CLUTCH]) {
     return `Clutch time: ${star(winner, CLUTCH)}'s nerve (${w[CLUTCH]} vs ${l[CLUTCH]}) sealed it.`;
@@ -87,7 +90,7 @@ function decidingLine(winner, loser, gap, rand) {
 }
 
 // Seeds players at random and plays out the whole single-elimination bracket.
-function buildTournament(players, rand = Math.random) {
+function buildTournament(players, rand = Math.random, cats = ALL_CATS) {
   const seeds = shuffle(players, rand);
   const size = 2 ** Math.ceil(Math.log2(seeds.length));
   const slots = seedOrder(size).map((s) => (s <= seeds.length ? seeds[s - 1] : null));
@@ -103,7 +106,7 @@ function buildTournament(players, rand = Math.random) {
       const b = entrants[2 * m + 1];
       const match = { aId: a ? a.id : null, bId: b ? b.id : null, bye: false, result: null };
       if (a && b) {
-        match.result = simulateGame(a, b, rand);
+        match.result = simulateGame(a, b, rand, cats);
         games.push({ r, m });
         next.push(match.result.winnerId === a.id ? a : b);
       } else {
@@ -119,4 +122,4 @@ function buildTournament(players, rand = Math.random) {
   return { rounds, games, championId: entrants[0].id };
 }
 
-module.exports = { buildTournament, simulateGame, strength, ratingsOf, shuffle, seedOrder };
+module.exports = { buildTournament, simulateGame, strength, power, ratingsOf, shuffle, seedOrder };

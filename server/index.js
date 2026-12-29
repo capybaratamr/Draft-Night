@@ -6,10 +6,12 @@ const { Server } = require('socket.io');
 const { Room } = require('./room');
 
 const PUBLIC = path.join(__dirname, '..', 'public');
-const TYPES = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml' };
+const TYPES = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.png': 'image/png' };
 
 // Only files listed in public/ are ever served; server code and ratings are not reachable.
-const FILES = new Map(fs.readdirSync(PUBLIC).map((f) => [`/${f}`, path.join(PUBLIC, f)]));
+const FILES = new Map(fs.readdirSync(PUBLIC, { recursive: true })
+  .map((f) => [`/${f.replace(/\\/g, '/')}`, path.join(PUBLIC, f)])
+  .filter(([, file]) => fs.statSync(file).isFile()));
 
 function createServer() {
   const rooms = new Map();
@@ -23,9 +25,10 @@ function createServer() {
       res.writeHead(404);
       return res.end('Not found');
     }
+    const type = TYPES[path.extname(file)] || 'application/octet-stream';
     res.writeHead(200, {
-      'Content-Type': `${TYPES[path.extname(file)] || 'application/octet-stream'}; charset=utf-8`,
-      'Cache-Control': 'no-cache',
+      'Content-Type': type.startsWith('image/png') ? type : `${type}; charset=utf-8`,
+      'Cache-Control': type === 'image/png' ? 'public, max-age=86400' : 'no-cache',
       'X-Content-Type-Options': 'nosniff',
     });
     fs.createReadStream(file).pipe(res);
@@ -49,6 +52,7 @@ function createServer() {
     const room = roomOf(socket);
     if (room) {
       socket.leave(room.code);
+      room.unwatch(socket.id);
       room.disconnect(socket.data.playerId, socket.id);
     }
     socket.data.room = null;
@@ -95,6 +99,14 @@ function createServer() {
       return res;
     });
 
+    // TV mode: watch a room without taking a seat.
+    on('watch', ({ code }) => {
+      const room = rooms.get(String(code || '').toUpperCase().trim());
+      if (!room) return { error: 'No room with that code.' };
+      detach(socket);
+      return room.watch(socket);
+    });
+
     on('join', ({ code, name }) => {
       const room = rooms.get(String(code || '').toUpperCase().trim());
       if (!room) return { error: 'No room with that code.' };
@@ -115,6 +127,17 @@ function createServer() {
     on('pass', inRoom((room, id, d) => room.pass(id, d.seq)));
     on('assign', inRoom((room, id, d) => room.assign(id, d.seq, d.category)));
     on('skip', inRoom((room, id) => room.skip(id)));
+    on('settings', inRoom((room, id, d) => room.configure(id, d)));
+    on('persona', inRoom((room, id, d) => room.persona(id, d)));
+    on('pause', inRoom((room, id, d) => room.pause(id, !!d.on)));
+    on('scout', inRoom((room, id, d) => room.scout(id, d.seq, d.category)));
+    on('steal', inRoom((room, id, d) => room.steal(id, d.seq)));
+    on('keep', inRoom((room, id, d) => room.keep(id, d.seq)));
+    on('snake', inRoom((room, id, d) => room.snakePick(id, d.seq, d.choice, d.category)));
+    on('heckle', inRoom((room, id, d) => room.heckle(id, d.i)));
+    on('taunt', inRoom((room, id, d) => room.taunt(id, d.i)));
+    on('predict', inRoom((room, id, d) => room.predict(id, d)));
+    on('hype', inRoom((room, id, d) => room.hype(id, d.id)));
     on('again', inRoom((room, id) => room.again(id)));
     on('leave', inRoom((room, id) => {
       socket.leave(room.code);

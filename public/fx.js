@@ -66,8 +66,9 @@ window.FX = (() => {
     catch: P([0, -0.9], [0, -0.8], [0, -0.47], [-0.15, -0.76], [-0.23, -0.59], [-0.19, -0.43], [0.15, -0.77], [0.2, -0.96], [0.19, -1.14], [-0.11, -0.25], [-0.17, 0], [0.11, -0.25], [0.17, 0]),
   };
   const JOINTS = Object.keys(POSES.stance);
+  for (const [n, pose] of Object.entries(POSES)) pose.n = n; // which model render a pose uses
   function mix(a, b, k) {
-    const out = {};
+    const out = { n: (k < 0.5 ? a : b).n };
     for (const j of JOINTS) out[j] = [lerp(a[j][0], b[j][0], k), lerp(a[j][1], b[j][1], k)];
     return out;
   }
@@ -139,9 +140,104 @@ window.FX = (() => {
     for (const [j, d] of [['fl', -1], ['fr', 1]]) blob(g, p[j][0] + d * 0.022, p[j][1] - 0.018, 0.058 + e, 0.028 + e);
   }
 
+  // ---------- models rendered in Blender (tools/blender_models.py) ----------
+  const YAWS = [-45, -22, 0, 25, 50];
+  const images = {};
+  function model(name) {
+    let img = images[name];
+    if (!img) {
+      img = images[name] = new Image();
+      img.src = `models/${name}.png`;
+    }
+    return img.complete && img.naturalWidth ? img : null;
+  }
+  const preload = () => {
+    for (const n of Object.keys(POSES)) YAWS.forEach((_, i) => model(`${n}_${i}`));
+    model('trophy');
+    model('ball');
+  };
+
+  // The render with its edge lighting in the player's colour, plus a soft glow behind it.
+  const tinted = new Map();
+  function tint(name, color) {
+    const key = `${name} ${color}`;
+    let made = tinted.get(key);
+    if (made) return made;
+    const img = model(name);
+    if (!img) return null;
+    const { naturalWidth: w, naturalHeight: h } = img;
+    const layer = () => Object.assign(document.createElement('canvas'), { width: w, height: h });
+    const body = layer();
+    let c = body.getContext('2d');
+    c.drawImage(img, 0, 0);
+    c.globalCompositeOperation = 'multiply';
+    c.fillStyle = color;
+    c.fillRect(0, 0, w, h);
+    c.globalCompositeOperation = 'destination-in';
+    c.drawImage(img, 0, 0);
+    c.globalCompositeOperation = 'lighter';
+    c.globalAlpha = 0.45;
+    c.drawImage(img, 0, 0); // a touch of white so the muscles still read
+    c.globalCompositeOperation = 'destination-in';
+    c.globalAlpha = 1;
+    c.drawImage(img, 0, 0);
+    const solid = layer();
+    c = solid.getContext('2d');
+    c.drawImage(img, 0, 0);
+    c.globalCompositeOperation = 'source-in';
+    c.fillStyle = color;
+    c.fillRect(0, 0, w, h);
+    const halo = Object.assign(document.createElement('canvas'), { width: w / 2, height: h / 2 }); // blurry, so half size is plenty
+    c = halo.getContext('2d');
+    c.shadowColor = color;
+    c.shadowBlur = 9;
+    c.drawImage(solid, 0, 0, w / 2, h / 2);
+    c.drawImage(solid, 0, 0, w / 2, h / 2);
+    made = { body, halo };
+    tinted.set(key, made);
+    return made;
+  }
+
+  // Colour the figures a little at a time before they are needed, so no frame has to do it all.
+  const warmQueue = [];
+  const warmNext = () => {
+    const [name, color] = warmQueue[0];
+    if (tint(name, color)) warmQueue.shift();
+    else warmQueue.push(warmQueue.shift()); // picture still loading
+    if (warmQueue.length) setTimeout(warmNext, 40);
+  };
+  function warm(colors) {
+    const idle = !warmQueue.length;
+    for (const color of colors) {
+      for (const n of Object.keys(POSES)) if (!tinted.has(`${n}_2 ${color}`)) warmQueue.push([`${n}_2`, color]);
+    }
+    if (idle && warmQueue.length) setTimeout(warmNext, 40);
+  }
+
   // x, y = feet position on screen; h = body height in pixels.
-  function silhouette(g, pose, x, y, h, color, { face = 1, alpha = 1, rim = true, body = '#05060d', eyes = 1 } = {}) {
+  function silhouette(g, pose, x, y, h, color, { face = 1, alpha = 1, rim = true, body = '#05060d', eyes = 1, yaw = 0 } = {}) {
     if (alpha <= 0) return;
+    const turn = (yaw * 180) / Math.PI * face;
+    const at = YAWS.reduce((best, v, i) => (Math.abs(v - turn) < Math.abs(YAWS[best] - turn) ? i : best), 0);
+    const art = tint(`${pose.n}_${at}`, color);
+    if (art) {
+      g.save();
+      g.translate(x, y);
+      g.scale(face, 1);
+      g.globalAlpha *= alpha;
+      const box = [-0.65 * h, -1.3 * h, 1.3 * h, 1.383 * h];
+      if (rim) g.drawImage(art.halo, ...box);
+      g.drawImage(art.body, ...box);
+      g.restore();
+      if (eyes > 0) {
+        // the eyes sit on the rendered head, turned by the same angle
+        const head = POSES[pose.n].head;
+        const a = (YAWS[at] * Math.PI) / 180;
+        const seen = { head: [head[0] * Math.cos(a) + 0.05 * Math.sin(a), head[1]] };
+        drawEyes(g, seen, x, y, h, color, face, eyes * alpha, Math.cos(a));
+      }
+      return;
+    }
     g.save();
     g.translate(x, y);
     g.scale(h * face, h);
@@ -163,14 +259,14 @@ window.FX = (() => {
     if (eyes > 0) drawEyes(g, pose, x, y, h, color, face, eyes * alpha);
   }
 
-  function drawEyes(g, pose, x, y, h, color, face, open = 1) {
+  function drawEyes(g, pose, x, y, h, color, face, open = 1, narrow = 1) {
     if (!(open > 0.01)) return;
     const ex = x + (pose.head[0] + 0.012) * h * face;
     const ey = y + (pose.head[1] - 0.022) * h;
     g.save();
     g.globalCompositeOperation = 'lighter';
     for (const side of [-1, 1]) {
-      const cx = ex + side * 0.028 * h;
+      const cx = ex + side * 0.024 * h * narrow;
       glow(g, color, cx, ey, h * 0.055 * open, 0.9);
       g.fillStyle = '#ffffff';
       g.beginPath();
@@ -562,5 +658,5 @@ window.FX = (() => {
     g.restore();
   }
 
-  return { TAU, clamp, lerp, span, ease, rand, reduced, perf, glow, POSES, mix, silhouette, drawEyes, STYLES, Aura, bolt, floorCracks, shockwave, Debris, text };
+  return { TAU, clamp, lerp, span, ease, rand, reduced, perf, glow, POSES, mix, silhouette, model, preload, warm, drawEyes, STYLES, Aura, bolt, floorCracks, shockwave, Debris, text };
 })();

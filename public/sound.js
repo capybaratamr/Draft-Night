@@ -71,6 +71,8 @@ window.Sound = (() => {
     sold: () => { tone(190, 0.18, { type: 'square', peak: 0.4 }); noise(0.1, { freq: 900, peak: 0.5 }); tone(190, 0.22, { type: 'square', peak: 0.4, delay: 0.16 }); },
     pick: () => { tone(660, 0.1); tone(990, 0.18, { delay: 0.08 }); },
     buzzer: () => { tone(220, 0.55, { type: 'sawtooth', peak: 0.3 }); tone(226, 0.55, { type: 'sawtooth', peak: 0.3 }); },
+    airhorn: () => [0, 0.28, 0.56].forEach((delay, i) => [370, 466, 554].forEach((f) => tone(f, i === 2 ? 0.6 : 0.2, { type: 'sawtooth', peak: 0.13, delay }))),
+    crickets: () => { for (let i = 0; i < 12; i++) tone(4300, 0.04, { type: 'sine', peak: 0.12, delay: i * 0.07 + (i > 5 ? 0.3 : 0) }); },
     cheer: () => { noise(1.6, { freq: 900, q: 0.4, peak: 0.45 }); noise(1.2, { freq: 2200, q: 0.6, peak: 0.2, delay: 0.1 }); },
     // tournament show
     boom: () => { tone(110, 0.9, { type: 'sine', slide: 30, peak: 1 }); noise(0.35, { type: 'lowpass', freq: 500, peak: 0.8 }); },
@@ -139,6 +141,12 @@ window.Sound = (() => {
     hype,
     stopHype,
     silence,
+    // A player's four-note walk-up tune.
+    jingle(notes) {
+      if (muted || !ctx || ctx.state !== 'running') return;
+      const scale = [392, 440, 523, 587, 659, 784];
+      notes.forEach((n, i) => tone(scale[n] || 523, i === notes.length - 1 ? 0.4 : 0.14, { type: 'square', peak: 0.16, delay: i * 0.13 }));
+    },
     play(name) {
       if (muted || !ctx || ctx.state !== 'running') return;
       try { effects[name](); } catch { /* audio is optional */ }

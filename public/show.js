@@ -2,7 +2,7 @@
 // The tournament show. Every scene is a timeline measured from the server's clock, so all
 // devices see the same moment. Nothing here decides a result; it only presents them.
 window.Show = (() => {
-  const { TAU, clamp, lerp, span, ease, rand, reduced, perf, glow, POSES, mix, silhouette, STYLES, Aura, floorCracks, shockwave, Debris, text } = FX;
+  const { TAU, clamp, lerp, span, ease, rand, reduced, perf, glow, POSES, mix, silhouette, model, preload, STYLES, Aura, floorCracks, shockwave, Debris, text } = FX;
   const root = document.getElementById('show');
   const canvas = document.getElementById('show-canvas');
   const cardsEl = document.getElementById('show-cards');
@@ -21,7 +21,8 @@ window.Show = (() => {
   const top3 = (p) => p.slots.map((s, i) => ({ cat: STYLES[i].name, rating: s ? s.rating : 0, name: s ? s.name : '' }))
     .sort((a, b) => b.rating - a.rating).slice(0, 3);
   const bestStyle = (p) => p.slots.reduce((best, s, i) => (s && s.rating > (p.slots[best] ? p.slots[best].rating : -1) ? i : best), 0);
-  const fighter = (p) => ({ p, color: p.color, name: p.name.toUpperCase(), aura: new Aura(p.color, bestStyle(p)) });
+  const shown = (p) => ((p.persona && p.persona.name) || p.name).toUpperCase(); // their custom player’s name
+  const fighter = (p) => ({ p, color: p.color, name: shown(p), aura: new Aura(p.color, bestStyle(p)) });
   const levelFor = (round, total) => Math.max(0, 2 - (total - 1 - round));
   const roundTitle = (r, m, total) => (total - 1 - r === 0 ? 'THE FINAL' : `${total - 1 - r === 1 ? 'SEMIFINAL' : 'QUARTERFINAL'} ${m + 1}`);
 
@@ -204,6 +205,7 @@ window.Show = (() => {
     const finals = [res.scoreA, res.scoreB];
     const freeze = res.close ? 5300 : 4200;
     return {
+      note: S.tourney.rounds[ref.r][ref.m].note,
       ref, res, sides, win, finals, freeze, hit: freeze + 350,
       pre: finals.map((s, i) => (i === win ? Math.min(s, res.blowout ? s - 3 : finals[1 - win] - 1) : s)),
       level: levelFor(ref.r, rounds.length),
@@ -279,6 +281,7 @@ window.Show = (() => {
       const breathe = 0.5 + 0.5 * Math.sin(time * 3 + i * 2);
       let pose = mix(POSES.fly, mix(POSES.ready, POSES.stance, breathe * 0.35), ease.out(span(t, 250, 520)));
       let power = 1 + (i ? -lead : lead) * 0.45;
+      const cheer = hypes.get(s.p.id) || 0; // the stands, purely for show
       let lvl = level;
       let visible = true;
       if (u >= 0) {
@@ -299,6 +302,7 @@ window.Show = (() => {
           visible = u < 1720;
         }
       }
+      power *= 1 + cheer * 0.7;
       s.aura.update(sdt, lvl, power);
       poses[i] = pose;
       pos[i] = [x, y];
@@ -429,6 +433,35 @@ window.Show = (() => {
           color: sides[i].aura.style.accent, alpha: span(t, 900, 1100) * (1 - span(t, 2300, 2600)), max: w * 0.44,
         });
       }
+    }
+
+    // rivalry banner, then each side's trash talk; the loser's ages badly
+    const note = game.note;
+    if (note && t > 700 && t < 2900) {
+      slam(note, w / 2, h * 0.41, nameSize * 0.55, t, 800, { max: w * 0.9, color: '#ff5a36', alpha: 1 - span(t, 2600, 2900) });
+    }
+    for (const i of [0, 1]) {
+      const line = scene.taunts.get(sides[i].p.id);
+      const early = t > 1100 && t < 3300;
+      const late = u > 700 && i === lose;
+      if (!line || !(early || late)) continue;
+      const x = w * (i ? 0.74 : 0.26);
+      const y = h * (i ? 0.47 : 0.455);
+      const size = clamp(nameSize * 0.34, 10, 19);
+      g.save();
+      g.font = `800 ${size}px system-ui, sans-serif`;
+      const wide = Math.min(w * 0.46, g.measureText(line).width + size * 1.4);
+      g.globalAlpha = early ? span(t, 1100, 1300) * (1 - span(t, 3050, 3300)) : 0.9;
+      g.fillStyle = '#fff';
+      g.beginPath();
+      g.roundRect(x - wide / 2, y - size, wide, size * 2, size * 0.7);
+      g.fill();
+      g.fillStyle = '#10121c';
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillText(line, x, y, wide - size);
+      g.restore();
+      if (late) slam('AGED POORLY', x, y, size * 1.5, u, 800, { max: w * 0.46, color: '#ff3b3b' });
     }
 
     if (frozen) {
@@ -864,6 +897,14 @@ window.Show = (() => {
     }
 
     function trophy(x, y, s) {
+      const art = model('trophy'); // rendered in Blender; drawn by hand until it loads
+      if (art) {
+        g.save();
+        glow(g, '#ffc93c', x, y - s * 0.6, s * 1.2, 0.55);
+        g.drawImage(art, x - s * 0.52, y - s * 1.27, s * 1.04, s * 1.3);
+        g.restore();
+        return;
+      }
       const gold = g.createLinearGradient(-46, 0, 46, 0); // in the trophy's own coordinates
       gold.addColorStop(0, '#c88a14');
       gold.addColorStop(0.4, '#fff3a8');
@@ -896,9 +937,10 @@ window.Show = (() => {
 
     function buildCards() {
       cardsEl.style.setProperty('--c', champ.color);
-      cardsEl.innerHTML = champ.slots.map((s, i) => `<div class="vcard ${i < 6 ? 'left' : 'right'}" style="--i:${i % 6}">
+      const picks = champ.slots.map((s, i) => s && { ...s, i }).filter(Boolean);
+      cardsEl.innerHTML = picks.map((s, n) => `<div class="vcard ${n < picks.length / 2 ? 'left' : 'right'}" style="--i:${n % Math.ceil(picks.length / 2)}">
         <b class="${s.rating >= 90 ? 'elite' : s.rating >= 75 ? 'good' : s.rating >= 50 ? '' : 'bad'}">${s.rating}</b>
-        <span><small>${STYLES[i].name}</small>${s.name.replace(/[&<>"]/g, '')}</span></div>`).join('');
+        <span><small>${STYLES[s.i].name}</small>${s.name.replace(/[&<>"]/g, '')}</span></div>`).join('');
     }
 
     return {
@@ -990,7 +1032,7 @@ window.Show = (() => {
         }
         hero.aura.back(g, p.x, p.y, h, 2, power * (t >= 12300 ? 0.75 : 1));
         silhouette(g, a.pose, p.x, p.y, h, champ.color, {
-          alpha: span(t, 3150, 3450), face: 1,
+          alpha: span(t, 3150, 3450), face: 1, yaw: cam.yaw,
         });
         hero.aura.front(g, p.x, p.y, h, 2, power * (t >= 12300 ? 0.55 : 1), a.pose, 1);
         shockwave(g, floor.x, floor.y, Math.max(W, H), champ.color, span(t, 3200, 4100), 0.3);
@@ -1102,6 +1144,10 @@ window.Show = (() => {
         const nameSize = Math.min(H * (tall ? 0.1 : 0.17), W * 0.24);
         slam(hero.name, W / 2, nameY, nameSize, t, 12300, { max: W * (tall ? 0.9 : 0.62), color: '#fff', glowColor: champ.color });
         slam('CHAMPION', W / 2, nameY + nameSize * 0.72, nameSize * 0.48, t, 12700, { max: W * 0.8, color: '#ffc93c' });
+        const phrase = champ.persona && champ.persona.phrase;
+        if (phrase && t > 13100) {
+          text(g, `“${phrase}”`, W / 2, nameY + nameSize * 1.14, clamp(nameSize * 0.2, 12, 24), { color: '#fff', alpha: span(t, 13100, 13500), max: W * 0.9 });
+        }
       },
     };
   }
@@ -1126,6 +1172,7 @@ window.Show = (() => {
     if (!scene || root.hidden) return;
     perf.tick(gap);
     resize();
+    for (const [id, v] of hypes) hypes.set(id, v > 0.01 ? v * 0.97 : 0);
     muteBtn.classList.toggle('nudge', Sound.locked && !scene.after); // browsers need one tap for sound
     const elapsed = now() - scene.start;
     // done: the finale is over and the victory screen lives on
@@ -1145,18 +1192,26 @@ window.Show = (() => {
 
   const makers = { intro: introScene, beat: beatScene, walkout: walkoutScene, champion: championScene };
 
+  const hypes = new Map(); // player id -> how loud the stands are for them right now
+
   return {
+    // A spectator cheered: their pick's aura swells. It never changes a result.
+    hype(id) { hypes.set(id, Math.min(1, (hypes.get(id) || 0) + 0.18)); },
     render(S, serverNow) {
       now = serverNow;
+      preload();
+      FX.warm(S.players.map((p) => p.color));
       const t = S.tourney;
       const kind = t.stage === 'finale' || t.stage === 'done' ? 'champion' : t.stage;
       const key = `${kind}:${S.gameNo}:${t.beat ? t.beat.map((b) => `${b.r}-${b.m}`).join() : ''}`;
       root.hidden = false;
+      const taunts = new Map(S.players.map((p) => [p.id, p.taunt]));
+      if (scene) scene.taunts = taunts;
       if (!scene || scene.key !== key) {
         Sound.stopHype();
         cardsEl.innerHTML = '';
         const players = new Map(S.players.map((p) => [p.id, p]));
-        scene = { key, you: S.you, players, cues: [] };
+        scene = { key, you: S.you, players, taunts, cues: [] };
         const made = makers[kind](S);
         Object.assign(scene, made, { cues: (made.cues || []).map((c) => c.slice()) });
         if (made.init) {

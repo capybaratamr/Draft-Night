@@ -14,7 +14,11 @@
   let toastTimer = 0;
 
   const serverNow = () => Date.now() + offset;
-  const me = () => S.players.find((p) => p.id === S.you);
+  // A TV screen has no seat, so it gets an empty one.
+  const NOBODY = { id: null, money: 0, slots: Array(12).fill(null), chem: { bonus: 0, notes: [] } };
+  const me = () => S.players.find((p) => p.id === S.you) || NOBODY;
+  const full = (p) => S.cats.every((i) => p.slots[i]);
+  const badges = (p) => `${p.crown ? ' 👑' : ''}${p.plunger ? ' 🪠' : ''}`;
   const byId = (id) => S.players.find((p) => p.id === id);
   const filled = (p) => p.slots.filter(Boolean).length;
   const initials = (name) => name.split(/[\s-]+/).map((w) => w[0]).join('').slice(0, 3).toUpperCase();
@@ -89,6 +93,10 @@
     $('#offline').hidden = true;
     bestRtt = Infinity;
     for (let i = 0; i < 4; i++) setTimeout(syncClock, i * 250);
+    // TV mode: ?tv=CODE watches a room without taking a seat.
+    const tv = new URLSearchParams(location.search).get('tv');
+    document.body.classList.toggle('tv', !!tv);
+    if (tv) return send('watch', { code: tv });
     // Hidden test mode: ?test=1 (or ?test=final, ?test=champion)
     const testFrom = new URLSearchParams(location.search).get('test');
     if (testFrom) return send('test', { from: testFrom });
@@ -160,7 +168,7 @@
     $('#share-link').textContent = shareUrl();
     setHTML($('#lobby-list'), S.players.map((p) => `
       <li style="--c:${p.color}">
-        <span class="dot"></span><span class="who">${esc(p.name)}</span>
+        <span class="dot"></span><span class="who">${esc(p.name)}${badges(p)}${p.titles ? ` 🏆×${p.titles}` : ''}</span>
         ${p.id === S.you ? '<em>You</em>' : ''}${p.id === S.hostId ? '<em class="host">Host</em>' : ''}
         ${p.connected ? '' : '<em>Reconnecting</em>'}
       </li>`).join(''));
@@ -175,7 +183,8 @@
   // ---------- auction ----------
 
   function slotsHTML(p, pickable) {
-    return S.categories.map((cat, i) => {
+    return S.cats.map((i) => {
+      const cat = S.categories[i];
       const s = p.slots[i];
       const tag = pickable && !s ? 'button' : 'div';
       return `<${tag} class="slot ${s ? 'full' : ''} ${pickable && !s ? 'pick' : ''}" data-cat="${i}">
@@ -190,7 +199,7 @@
   function showPhoto(player) {
     const photo = player.photo;
     const url = photo ? photo.url : '';
-    $('#photo-initials').textContent = initials(player.name);
+    $('#photo-initials').textContent = player.mystery ? '?' : initials(player.name);
     if (photoImg.dataset.url === url && photoImg.alt === player.name) return;
     photoImg.dataset.url = url;
     photoImg.alt = player.name;
@@ -198,7 +207,7 @@
     if (url) photoImg.src = url;
     else photoImg.removeAttribute('src');
     const credit = $('#photo-credit');
-    credit.textContent = photo ? `Photo: ${photo.artist} · ${photo.license}` : 'No free photo';
+    credit.textContent = photo ? `Photo: ${photo.artist} · ${photo.license}` : player.mystery ? 'Revealed when sold' : 'No free photo';
     if (photo) credit.href = photo.page;
     else credit.removeAttribute('href');
   }
@@ -210,22 +219,23 @@
     const holder = byId(lot.bidderId);
     const mineHigh = lot.bidderId === S.you;
     $('#a-code').textContent = `Room ${S.code}`;
-    const total = S.players.length * 12;
-    $('#a-progress').textContent = `Pick ${Math.min(total, S.players.reduce((n, p) => n + filled(p), 0) + 1)} of ${total}`;
+    const total = S.players.length * S.cats.length;
+    $('#a-progress').textContent = `Pick ${Math.min(total, S.players.reduce((n, p) => n + filled(p), 0) + 1)} of ${total}${S.twist ? ` · ${S.rule}` : ''}`;
 
     setHTML($('#rivals'), S.players.filter((p) => p.id !== S.you).map((p) => `
       <button class="rival ${p.id === lot.bidderId ? 'lead' : ''} ${p.connected ? '' : 'away'}" data-id="${p.id}" style="--c:${p.color}">
-        <span class="who">${p.bot ? '🤖 ' : p.connected ? '' : '⏳ '}${esc(p.name)}</span>
-        <span class="num"><b>$${p.money}</b> ${filled(p)}/12${lot.passed.includes(p.id) ? ' · pass' : ''}</span>
+        <span class="who">${p.bot ? '🤖 ' : p.connected ? '' : '⏳ '}${esc(p.name)}${badges(p)}</span>
+        <span class="num"><b>$${p.money}</b> ${filled(p)}/${S.cats.length}${lot.passed.includes(p.id) ? ' · pass' : ''}</span>
       </button>`).join(''));
 
     $('#p-meta').textContent = `${lot.player.pos} · ${lot.player.era}`;
     $('#p-name').textContent = lot.player.name;
-    $('#jersey').textContent = initials(lot.player.name);
-    $('#price').textContent = lot.bid ? `$${lot.bid}` : '$0';
-    $('#price').classList.toggle('none', !lot.bid);
+    $('#jersey').textContent = lot.player.mystery ? '?' : initials(lot.player.name);
+    $('#price').textContent = lot.free ? 'FREE' : lot.stage === 'snake' ? 'PICK' : lot.bid ? `$${lot.bid}` : '$0';
+    $('#price').classList.toggle('none', !lot.bid && !lot.free);
+    const doing = { bidding: mineHigh ? 'have the high bid' : 'has the high bid', snake: mineHigh ? 'are up' : 'is picking' }[lot.stage] || '';
     $('#holder').innerHTML = holder
-      ? `<span style="color:${holder.color}">${mineHigh ? 'YOU' : esc(holder.name)}</span> ${lot.stage === 'bidding' ? (mineHigh ? 'have the high bid' : 'has the high bid') : ''}`
+      ? `<span style="color:${holder.color}">${mineHigh ? 'YOU' : esc(holder.name)}</span> ${doing}`
       : 'No bids yet. Opens at $1';
 
     const newLot = !prev || !prev.lot || prev.lot.seq !== lot.seq;
@@ -235,20 +245,30 @@
       Sound.play('whoosh');
     } else if (prev.lot.bid !== lot.bid) {
       restart($('#price'), 'pop');
-      Sound.play('bid');
+      Sound.play(lot.allIn ? 'boom' : 'bid');
+      if (lot.allIn) restart($('#auction'), 'shake');
     }
     if (prev && prev.lot && prev.lot.stage !== lot.stage) {
-      if (lot.stage === 'assign') Sound.play('sold');
+      if (lot.stage === 'assign') {
+        const jingle = holder && holder.persona && holder.persona.jingle;
+        if (jingle && jingle.length) Sound.jingle(jingle);
+        else Sound.play('sold');
+      }
       if (lot.stage === 'sold') Sound.play('pick');
       if (lot.stage === 'unsold') Sound.play('buzzer');
     }
 
     const who = holder ? (mineHigh ? 'You' : holder.name) : '';
+    // a verdict on the price; it never looks at hidden ratings
+    const verdict = lot.stolenFrom ? 'HIGHWAY ROBBERY' : lot.free ? 'FREEBIE' : !holder || lot.stage === 'solo' ? ''
+      : holder.money === 0 ? 'NOTHING LEFT' : lot.bid >= 15 ? 'WALLET DAMAGE' : lot.bid >= 8 ? 'BIG SPENDER' : lot.bid <= 1 ? 'STEAL' : '';
     const stamp = {
       bidding: '',
+      snake: '',
+      steal: 'SOLD… unless someone steals',
       solo: `${who} ${mineHigh ? 'get' : 'gets'} this player for $1`,
-      assign: mineHigh ? 'SOLD to you!' : `SOLD! ${who} is choosing…`,
-      sold: lot.category === null ? '' : `${who}: ${S.categories[lot.category]}${lot.auto ? ' (time ran out)' : ''}`,
+      assign: `${verdict ? `${verdict}! ` : ''}${mineHigh ? (lot.free ? 'Pick a spot' : 'SOLD to you!') : `${who} is choosing…`}`,
+      sold: lot.category === null ? '' : `${lot.free || S.settings.draft === 'snake' ? '' : verdict ? `${verdict} · ` : ''}${who}: ${S.categories[lot.category]}${lot.auto ? ' (time ran out)' : ''}`,
       unsold: 'No bids. Back of the line',
     }[lot.stage];
     $('#stamp').textContent = stamp;
@@ -258,28 +278,34 @@
     const bidding = lot.stage === 'bidding';
     $$('.bid').forEach((btn) => {
       const amount = lot.bid + Number(btn.dataset.inc);
-      const canBuy = filled(my) < 12 && my.money > 0;
-      btn.disabled = !bidding || mineHigh || !canBuy || amount > my.money;
+      const canBuy = !full(my) && my.money > 0;
+      btn.disabled = !bidding || S.paused || mineHigh || !canBuy || amount > my.money;
       btn.querySelector('small').textContent = canBuy ? `bid $${amount}` : '';
     });
     const passed = lot.passed.includes(S.you);
-    $('#pass-btn').disabled = !bidding || mineHigh || passed || filled(my) === 12 || my.money <= lot.bid;
+    $('#pass-btn').disabled = !bidding || S.paused || mineHigh || passed || full(my) || my.money <= lot.bid;
     $('#pass-btn').textContent = passed ? 'Passed' : 'Pass';
 
-    const picking = lot.stage === 'assign' && mineHigh;
+    const snaking = lot.stage === 'snake' && mineHigh;
+    const picking = (lot.stage === 'assign' && mineHigh) || (snaking && Party.choice() !== null);
     const notice = $('#notice');
     notice.className = picking ? 'urgent' : '';
-    notice.textContent = picking ? `Tap a glowing category for ${lot.player.name}. It’s final!`
-      : filled(my) === 12 ? 'Your build is complete. Sit back and watch.'
-        : bidding && mineHigh ? 'You’re winning this one.'
-          : my.money === 0 ? 'Out of money. You’ll get free leftover players at the end.'
-            : bidding && my.money <= lot.bid ? 'Price is more than you have.' : '';
+    const chosen = snaking && picking ? lot.board[Party.choice()].name : lot.player.name;
+    notice.textContent = picking ? `${lot.free ? 'Free pick! ' : ''}Tap a glowing category for ${chosen}. It’s final!`
+      : snaking ? 'Your turn: tap a player above.'
+        : full(my) ? 'Your build is complete. Sit back and watch.'
+          : bidding && mineHigh ? 'You’re winning this one.'
+            : lot.stage === 'snake' ? ''
+              : my.money === 0 ? 'Out of money. At the end you’ll see free leftovers and pick where they go.'
+                : bidding && my.money <= lot.bid ? 'Price is more than you have.' : '';
     const startedPicking = picking && !$('#auction').classList.contains('picking');
     $('#auction').classList.toggle('picking', picking);
     if (picking && navigator.vibrate && prev && prev.lot && prev.lot.stage !== 'assign') navigator.vibrate(80);
 
     $('#my-money').textContent = `$${my.money}`;
-    $('#my-filled').textContent = `${filled(my)}/12`;
+    $('#my-filled').textContent = `${filled(my)}/${S.cats.length}`;
+    $('#my-chem').textContent = `+${my.chem.bonus}`;
+    $('#my-chem').title = my.chem.notes.join(', ');
     setHTML($('#my-slots'), slotsHTML(my, picking));
     if (startedPicking) $('#my-slots').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }
@@ -296,7 +322,10 @@
   $('#pass-btn').addEventListener('click', () => send('pass', { seq: S.lot.seq }));
   $('#my-slots').addEventListener('click', (e) => {
     const slot = e.target.closest('.pick');
-    if (slot) send('assign', { seq: S.lot.seq, category: Number(slot.dataset.cat) });
+    if (!slot) return;
+    const category = Number(slot.dataset.cat);
+    if (S.lot.stage === 'snake') send('snake', { seq: S.lot.seq, choice: Party.choice(), category });
+    else send('assign', { seq: S.lot.seq, category });
   });
   $('#rivals').addEventListener('click', (e) => {
     const b = e.target.closest('.rival');
@@ -308,10 +337,11 @@
   function frame() {
     requestAnimationFrame(frame);
     if (!S) return;
-    if (S.phase === 'auction' && S.lot) {
+    if (S.phase === 'auction' && S.lot && !S.paused) {
       const lot = S.lot;
       const left = Math.max(0, lot.deadline - serverNow());
-      const timed = lot.stage === 'bidding' || lot.stage === 'assign';
+      const timed = ['bidding', 'assign', 'steal', 'snake'].includes(lot.stage);
+      Party.countdown(lot, left);
       const sec = Math.ceil(left / 1000);
       $('#clock-bar').style.transform = `scaleX(${timed ? Math.min(1, left / lot.duration) : 0})`;
       const num = $('#clock-num');
@@ -330,11 +360,13 @@
   // ---------- builds ----------
 
   function buildHTML(p, title) {
-    const rated = p.slots.filter((s) => s && s.rating !== undefined);
-    const avg = rated.length === 12 ? Math.round(rated.reduce((n, s) => n + s.rating, 0) / 12) : null;
+    const rated = S.cats.map((i) => p.slots[i]).filter((s) => s && s.rating !== undefined);
+    const avg = rated.length === S.cats.length ? Math.round(rated.reduce((n, s) => n + s.rating, 0) / rated.length) + p.chem.bonus : null;
     return `<div class="build" style="--c:${p.color}">
       <h3>${esc(title || p.name)}${avg === null ? ` <em>$${p.money} left</em>` : ` <em>OVR ${avg}</em>`}</h3>
-      <table>${S.categories.map((cat, i) => {
+      ${p.chem.bonus ? `<p class="chem">Chemistry +${p.chem.bonus}: ${esc(p.chem.notes.join(', '))}</p>` : ''}
+      <table>${S.cats.map((i) => {
+        const cat = S.categories[i];
         const s = p.slots[i];
         const tier = s && s.rating !== undefined ? (s.rating >= 90 ? 'elite' : s.rating >= 75 ? 'good' : s.rating >= 50 ? 'mid' : 'bad') : '';
         return `<tr><th>${cat}</th><td>${s ? esc(s.name) : '<span class="muted">empty</span>'}</td>
@@ -366,6 +398,8 @@
       Sound.play('cheer');
     }
     if (!prev || prev.phase !== 'reveal') closeOverlays();
+    FX.preload();
+    FX.warm(S.players.map((p) => p.color)); // get the fighters ready during the reveal
     revealEnds = S.revealEnds;
     $('#reveal .skip-btn').hidden = S.you !== S.hostId;
     const order = [...S.players].sort((a, b) => (b.id === S.you) - (a.id === S.you));
@@ -450,8 +484,11 @@
     else if (S.phase === 'auction') renderAuction();
     else if (S.phase === 'reveal') renderReveal();
     else renderTourney();
+    Party.render(S, prev);
     if (modalId && byId(modalId)) setHTML($('#modal-body'), buildHTML(byId(modalId)));
   });
+
+  Party.init({ socket, send, serverNow, esc, toast, setHTML, buildHTML, initials, state: () => S, rerender: () => renderAuction() });
 
   // ---------- sound ----------
 

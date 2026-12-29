@@ -109,9 +109,108 @@ async function playToEnd(clients) {
   }
   checkBracket(s);
   for (const c of clients.filter((x) => x.socket.connected)) {
-    const { you, now, ...rest } = c.state;
-    const { you: _y, now: _n, ...first } = s;
+    const rest = shared(c.state);
+    const first = shared(s);
     assert.deepStrictEqual(rest, first, 'devices are out of sync');
+  }
+}
+
+// Everything except the fields that are meant to differ between devices.
+function shared(state) {
+  const { you, self, host, hostId, mine, now, ...rest } = state;
+  return rest;
+}
+
+// A plays one steal, one scout and a pause; the rest of the party actions are checked too.
+async function partyMoves() {
+  const { clients } = await lobby(3);
+  const [a, b, c] = clients;
+  await a.send('start');
+  await waitFor(() => clients.every((x) => x.state.lot), 3000, 'lot');
+  let { seq } = a.state.lot;
+  // pause freezes the clock and blocks bids
+  assert((await b.send('pause', { on: true })).error);
+  assert((await a.send('pause', { on: true })).ok);
+  assert((await b.send('bid', { seq, amount: 1 })).error);
+  await sleep(T.bid * 2);
+  assert.strictEqual(a.state.lot.stage, 'bidding');
+  assert((await a.send('pause', { on: false })).ok);
+  // scout: costs $3, only the buyer sees it, once a game
+  const cat = a.state.cats[0];
+  assert((await c.send('scout', { seq, category: cat })).ok);
+  await waitFor(() => c.state.mine.scout, 2000, 'scout result');
+  assert(['Elite', 'Great', 'Solid', 'Weak'].includes(c.state.mine.scout.tier));
+  assert(!a.state.mine.scout && !b.state.mine.scout, 'scout leaked');
+  assert.strictEqual(a.state.players.find((p) => p.id === c.state.you).money, 32);
+  assert((await c.send('scout', { seq, category: cat })).error);
+  // guessing needs a pass first
+  assert((await c.send('predict', { seq, id: b.state.you })).error);
+  await c.send('pass', { seq });
+  assert((await c.send('predict', { seq, id: b.state.you })).ok);
+  // b buys for 4, a steals for 7
+  assert((await b.send('bid', { seq, amount: 4 })).ok);
+  await a.send('pass', { seq });
+  await c.send('pass', { seq });
+  await waitFor(() => a.state.lot.stage === 'steal', 3000, 'steal window');
+  assert((await b.send('steal', { seq })).error);
+  assert((await a.send('steal', { seq })).ok);
+  await waitFor(() => b.state.lot.stage === 'assign', 2000, 'stolen');
+  const money = (x) => b.state.players.find((p) => p.id === x.state.you).money;
+  assert.strictEqual(money(a), 28);
+  assert.strictEqual(money(b), 38);
+  assert((await b.send('assign', { seq, category: cat })).error);
+  assert((await a.send('assign', { seq, category: cat })).ok);
+  await waitFor(() => c.state.history.length === 1, 2000, 'history');
+  assert(c.state.history[0].stolen);
+  assert.strictEqual(c.state.mine.clout, 0); // guessed b, a got him
+  assert((await b.send('heckle', { i: 0 })).ok);
+  assert((await b.send('heckle', { i: 0 })).error, 'heckles are throttled');
+  clients.forEach((x) => x.socket.disconnect());
+  console.log('ok - pause, scout, steal, guess, history, heckle');
+}
+
+// Party mode: 2v2 short draft, snake draft, and a TV screen.
+async function partyModes() {
+  for (const settings of [{ draft: 'auction', teams: 'duo', length: 6, rule: 'short' }, { draft: 'snake', teams: 'solo', length: 6, rule: 'guards' }]) {
+    const { clients, code } = await lobby(4);
+    const [a, b] = clients;
+    assert((await b.send('settings', { mode: 'party' })).error);
+    assert((await a.send('settings', { mode: 'party', ...settings })).ok);
+    assert((await a.send('persona', { name: 'Big <Toast>', phrase: 'Butter side up', jingle: [0, 2, 4, 5] })).ok);
+    const tv = client();
+    assert((await tv.send('watch', { code })).ok);
+    for (const x of clients) {
+      x.listeners.push((s) => {
+        const lot = s.lot;
+        if (s.phase !== 'auction' || !lot) return;
+        const me = s.players.find((p) => p.id === s.you);
+        const open = s.cats.filter((i) => !me.slots[i]);
+        if (lot.stage === 'assign' && lot.bidderId === s.you) x.send('assign', { seq: lot.seq, category: open[0] });
+        else if (lot.stage === 'snake' && lot.bidderId === s.you) x.send('snake', { seq: lot.seq, choice: 0, category: open[0] });
+        else if (lot.stage === 'bidding' && lot.bidderId !== s.you && me.money > lot.bid) {
+          if (Math.random() < 0.4) x.send('bid', { seq: lot.seq, amount: lot.bid + 1 });
+          else x.send('pass', { seq: lot.seq });
+        }
+      });
+    }
+    assert((await a.send('start')).ok);
+    await waitFor(() => a.state.phase === 'reveal', 90000, 'reveal');
+    const duo = settings.teams === 'duo';
+    assert.strictEqual(a.state.players.length, duo ? 2 : 4);
+    assert(a.state.players.every((p) => p.slots.filter(Boolean).length === 6), 'short draft should fill 6');
+    assert.strictEqual(tv.state.you, null);
+    assert.strictEqual(a.state.players.find((p) => p.id === a.state.you).persona.name, 'Big Toast');
+    await a.send('skip');
+    await a.send('skip');
+    await waitFor(() => tv.state.phase === 'done', 3000, 'done');
+    assert(tv.state.awards.length);
+    assert(tv.state.players.some((p) => p.crown));
+    checkBracket(tv.state);
+    assert((await a.send('again')).ok);
+    await waitFor(() => tv.state.phase === 'lobby', 3000, 'lobby');
+    assert.strictEqual(tv.state.players.length, 4);
+    clients.concat(tv).forEach((x) => x.socket.disconnect());
+    console.log(`ok - party mode: ${settings.draft}, ${settings.teams}, ${settings.rule}`);
   }
 }
 
@@ -339,6 +438,8 @@ function poolAndOdds() {
   await skipAndSolo();
   await allIn();
   await testMode();
+  await partyMoves();
+  await partyModes();
   for (const n of [2, 3, 5, 6, 8]) await fullGame(n);
   console.log('ALL RULE TESTS PASSED');
   ioServer.close();

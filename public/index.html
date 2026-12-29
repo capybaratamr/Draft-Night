@@ -37,6 +37,7 @@
       <button type="submit" class="btn primary" id="join-btn">Join room</button>
       <div class="or">or</div>
       <button type="button" class="btn" id="create-btn">Create a new room</button>
+      <button type="button" class="btn ghost small" id="tv-btn">Show this room on a TV</button>
     </form>
   </main>
 
@@ -48,13 +49,32 @@
     <div id="share-link" class="share-link"></div>
     <ul id="lobby-list" class="roster"></ul>
     <p id="lobby-status" class="muted"></p>
+    <section id="settings" class="panel"></section>
+    <details id="persona" class="panel">
+      <summary>Your player’s name, catchphrase and jingle</summary>
+      <label for="pn">Custom player name</label>
+      <input id="pn" maxlength="16" placeholder="Big Toast">
+      <label for="pp">Catchphrase</label>
+      <input id="pp" maxlength="44" placeholder="Butter side up">
+      <label>Walk-up jingle</label>
+      <div id="notes"></div>
+      <button type="button" class="btn" id="persona-save">Save</button>
+    </details>
+    <button class="btn ghost" id="howto-btn">How it works</button>
     <button class="btn primary" id="start-btn">Start the draft</button>
     <button class="btn ghost" id="leave-btn">Leave room</button>
   </main>
 
   <!-- AUCTION -->
   <main id="auction" class="screen" hidden>
-    <header class="bar"><span id="a-code" class="chip"></span><span id="a-progress" class="chip"></span></header>
+    <header class="bar">
+      <span id="a-code" class="chip"></span><span id="a-progress" class="chip"></span>
+      <span class="tools">
+        <button type="button" class="tool heckle-open" aria-label="Heckle">📣</button>
+        <button type="button" class="tool" id="history-btn" aria-label="Pick history">📜</button>
+        <button type="button" class="tool" id="pause-btn" aria-label="Pause" hidden>⏸</button>
+      </span>
+    </header>
     <nav id="rivals" aria-label="Other players"></nav>
     <section id="stage">
       <div id="card">
@@ -69,6 +89,9 @@
         <div id="clock"><div id="clock-bar"></div></div>
         <div id="clock-num"></div>
         <div id="stamp"></div>
+        <div id="going" aria-live="polite"></div>
+        <div id="war" hidden></div>
+        <div id="board" hidden></div>
       </div>
     </section>
     <section id="controls">
@@ -77,13 +100,24 @@
         <button class="bid" data-inc="2"><b>+$2</b><small></small></button>
         <button class="bid" data-inc="5"><b>+$5</b><small></small></button>
       </div>
-      <button id="pass-btn" class="btn ghost">Pass</button>
+      <div class="row">
+        <button id="pass-btn" class="btn ghost">Pass</button>
+        <button id="allin-btn" class="btn allin">All in</button>
+        <button id="scout-btn" class="btn ghost">Scout $3</button>
+      </div>
+      <div id="steal" class="row" hidden>
+        <button id="steal-btn" class="btn allin"></button>
+        <button id="keep-btn" class="btn ghost">No thanks</button>
+      </div>
+      <div id="guess" class="chips" hidden></div>
+      <div id="scouted" class="scouted" hidden></div>
       <div id="notice" role="status"></div>
     </section>
     <section id="mine">
       <div class="wallet">
         <div><small>Money</small><b id="my-money"></b></div>
         <div><small>Filled</small><b id="my-filled"></b></div>
+        <div><small>Chemistry</small><b id="my-chem"></b></div>
       </div>
       <div id="my-slots" class="slots"></div>
     </section>
@@ -94,6 +128,8 @@
     <p class="kicker">Draft complete</p>
     <h2 class="headline">The ratings are in</h2>
     <p id="reveal-count" class="muted"></p>
+    <div id="pregame" class="panel"></div>
+    <div class="awards"></div>
     <div id="reveal-grid"></div>
     <button class="btn ghost skip-btn">Skip ▸▸</button>
   </main>
@@ -104,6 +140,7 @@
     <section id="bracket"></section>
     <section id="results">
       <button class="btn primary" id="back-btn">Back to the champion</button>
+      <div class="awards"></div>
       <div id="champ-build"></div>
       <p class="muted">Everyone’s build</p>
       <div id="all-builds" class="roster-row"></div>
@@ -116,21 +153,27 @@
     <canvas id="show-canvas" aria-label="Tournament"></canvas>
     <div id="show-cards"></div>
     <button class="btn ghost skip-btn" id="show-skip">Skip ▸▸</button>
+    <div id="stands"></div>
     <div id="show-bar">
       <button class="btn primary" id="again-btn">Play again</button>
       <span id="again-wait">Waiting for the host…</span>
+      <button class="btn ghost" id="card-btn">Champion card</button>
       <button class="btn ghost" id="view-btn">Bracket</button>
     </div>
     <p id="show-live" class="sr" role="status"></p>
   </div>
 
   <div id="modal" hidden><div class="sheet"><button class="icon-btn close" aria-label="Close">✕</button><div id="modal-body"></div></div></div>
+  <div id="paused" hidden><b>PAUSED</b><span>The host froze the draft.</span><button type="button" class="btn primary" id="resume-btn">Resume</button></div>
+  <div id="bubbles" aria-live="polite"></div>
+  <div id="tray" hidden></div>
   <div id="toast" hidden></div>
 
   <script src="/socket.io/socket.io.js"></script>
   <script src="sound.js"></script>
   <script src="fx.js"></script>
   <script src="show.js"></script>
+  <script src="party.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

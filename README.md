@@ -29,6 +29,33 @@ That link is your game. Open it, tap **Create a new room**, then **Share invite 
 - Rooms live in memory. If the server restarts or you upload a change mid-game, that game is lost.
 - Free plan limits change from time to time; check Render's site if something looks different.
 
+## What you can do in a game
+
+**During the draft**
+
+- **All in** bets everything (it asks "Are you sure?" first).
+- **Steal**: once per game, take a player who was just sold by paying the price plus $3. The buyer gets that money.
+- **Scout**: once per game, pay $3 to privately see the current player's tier in one category.
+- **Mystery players** turn up now and then: you bid knowing only position and era.
+- **Chemistry**: several players from the same era or position give your build a small boost.
+- Passed? Guess who gets the player. Heckle any time. The host can pause.
+
+**During the tournament**
+
+Guess winners, cheer for a side from the stands (it only changes how big their aura looks), and send a pre-game taunt. At the end there are awards and a champion card to save or share.
+
+**Lobby**
+
+- **Classic** or **Party** mode. Party adds rule cards, a 6-category draft, timer speed, snake draft and 2v2 teams.
+- Name your custom player, give them a catchphrase and build a walk-up jingle.
+- **TV screen**: on a TV or laptop, type the room code on the home page and tap **Show this room on a TV**.
+
+Rivalries, titles, crowns and plungers last while the room is open.
+
+## The figures
+
+The tournament fighters, trophy and ball are modeled and rendered in Blender by `tools/blender_models.py` (`tools/models.blend` holds the scene). The renders are in `public/models/`.
+
 ## Test mode (replay the animations)
 
 Add `?test=1` to the game's address to jump straight to a tournament with 8 pretend players. **Play again** makes a new one.
@@ -65,7 +92,7 @@ Player pictures on the bidding screen are freely licensed photos from Wikimedia 
 ## Rules worth knowing
 
 - A **Pass** applies to the current price. A new bid gives everyone another chance.
-- You can bid all your money. Once nobody can pay, empty categories are filled with random leftover players for free.
+- You can bid all your money. Once nobody can pay, players with empty categories are shown leftovers one at a time, free, and choose where each goes (45 seconds a pick).
 - If you lose connection, your seat is held. After 60 seconds a simple bot plays for you until you return.
 
 ## Tests

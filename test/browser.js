@@ -25,6 +25,7 @@ const sleep = (n) => new Promise((r) => setTimeout(r, n));
     // Window 2 is a desktop, window 3 a small phone, the rest are regular phones.
     const viewport = i === 1 ? { width: 1366, height: 800 } : i === 2 ? { width: 360, height: 640 } : { width: 390, height: 800 };
     const context = await browser.newContext({ viewport, hasTouch: i !== 1 });
+    await context.addInitScript(() => localStorage.setItem('bbd-howto', '1')); // skip the first-visit explainer
     const page = await context.newPage();
     page.on('pageerror', (e) => errors.push(`window ${i}: ${e.message}`));
     page.on('console', (m) => m.type() === 'error' && errors.push(`window ${i}: ${m.text()}`));
@@ -100,7 +101,7 @@ const sleep = (n) => new Promise((r) => setTimeout(r, n));
     assert.strictEqual(new Set(views.map((v) => v.data)).size, 1, 'windows disagree on state');
     assert.strictEqual(new Set(views.map((v) => v.screen)).size, 1, 'windows show different players or prices');
     assert(views[0].money.every((m) => m >= 0), 'negative money');
-    assert(views.every((v) => v.overflow <= 0), 'page scrolls sideways');
+    assert(views.every((v) => v.overflow <= 0), `page scrolls sideways ${views.map((v) => v.overflow)}`);
   }
 
   // Two windows tap +$1 at the same moment on the first player.
