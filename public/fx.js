@@ -147,7 +147,7 @@ window.FX = (() => {
     let img = images[name];
     if (!img) {
       img = images[name] = new Image();
-      img.src = `models/${name}.png`;
+      img.src = `models/${name}.png?v=2`;
     }
     return img.complete && img.naturalWidth ? img : null;
   }

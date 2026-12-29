@@ -131,13 +131,11 @@ def figure(pose_name):
     if front.y > 0:
         front = -front
     length = (neck - hip).length
-    ball(bm, hip, .078, .055, .060)
+    ball(bm, hip + up * .012, .072, .044, .042)
     capsule(bm, hip + up * length * .1, hip + up * length * .45, .068, .068)
-    capsule(bm, hip + up * length * .45, hip + up * length * .70, .070, .082)
-    ball(bm, hip + up * length * .71 - front * .004, .098, .040, .044)                        # one broad chest
+    capsule(bm, hip + up * length * .45, hip + up * length * .72, .070, .074)
     for d in (-1, 1):
         capsule(bm, neck - up * .015, J["sr" if d > 0 else "sl"], .040, .030)                 # traps
-        ball(bm, hip + up * length * .66 + side * d * .075 - front * .012, .045)             # lats
     capsule(bm, neck - up * .02, J["head"], .034, .030)
     body = mesh_object("body_" + pose_name, bm, skin)
     remesh = body.modifiers.new("remesh", "REMESH")
@@ -179,7 +177,7 @@ def figure(pose_name):
     parts.append(mesh_object("hands_" + pose_name, bm, skin))
 
     bm = bmesh.new()
-    ball(bm, hip - up * .01, .088, .065, .050)
+    ball(bm, hip + up * .016, .080, .046, .034)                        # waistband, kept flat
     for s in ("l", "r"):
         a = J["hip"] + Vector((0.04 if s == "r" else -0.04, 0, -.01))
         capsule(bm, a, a.lerp(J["k" + s], .72), .062, .052)
