@@ -60,6 +60,8 @@ Open <http://localhost:3000>. To test with phones on the same Wi-Fi, use your co
 
 Ratings are subjective estimates. Edit any you disagree with.
 
+Player pictures on the bidding screen are freely licensed photos from Wikimedia Commons, loaded from Wikimedia and credited under each one. The links live in `server/photos.json`. After adding players, run `node tools/find-photos.js` to look up their photos; if it picks up the wrong person or none, put the right Wikipedia article title in `tools/photo-titles.json`. A few players have no free photo and show their initials.
+
 ## Rules worth knowing
 
 - A **Pass** applies to the current price. A new bid gives everyone another chance.

@@ -2,6 +2,7 @@
 // One game room. The server owns every rule: timers, bids, money, order and results.
 const crypto = require('crypto');
 const { PLAYERS, CATEGORIES } = require('./players');
+const PHOTOS = require('./photos.json'); // links to freely licensed Wikimedia photos, see tools/find-photos.js
 const { buildTournament, shuffle, strength, ratingsOf } = require('./tournament');
 
 // TIME_SCALE < 1 speeds everything up for automated tests. Leave it unset in production.
@@ -585,7 +586,7 @@ class Room {
       state.lot = {
         seq: lot.seq,
         stage: lot.stage,
-        player: card(lot.pid),
+        player: { ...card(lot.pid), photo: PHOTOS[PLAYERS[lot.pid].name] || null },
         bid: lot.bid,
         bidderId: lot.bidderId,
         passed: [...lot.passed],

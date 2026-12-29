@@ -93,8 +93,9 @@ input {
 
 #stage { flex: 1; display: flex; perspective: 900px; }
 #card {
-  --hold: transparent; position: relative; flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
-  text-align: center; overflow: hidden; border-radius: 18px; padding: 8px 10px 14px; min-height: 200px;
+  --hold: transparent; position: relative; flex: 1; display: grid; justify-items: center; align-content: center;
+  grid-template: 'meta meta' auto 'name name' auto 'photo price' minmax(100px, 1fr) 'clock clock' auto 'num num' auto / 44% minmax(0, 1fr);
+  text-align: center; overflow: hidden; border-radius: 18px; padding: 12px 10px 14px; min-height: 200px;
   background: linear-gradient(165deg, #222c4e, #111627 70%); border: 2px solid var(--line);
   box-shadow: 0 0 0 3px var(--hold), 0 14px 34px #0007;
 }
@@ -106,6 +107,22 @@ input {
   position: absolute; right: -6px; top: 6px; font: italic 900 clamp(70px, 26vw, 120px)/1 var(--cond);
   color: #ffffff0b; pointer-events: none;
 }
+#p-meta { grid-area: meta; }
+#p-name { grid-area: name; }
+#photo { grid-area: photo; width: 100%; height: 100%; min-height: 0; margin: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+#price-row { grid-area: price; align-self: center; }
+#clock { grid-area: clock; }
+#clock-num { grid-area: num; }
+/* a portrait-shaped frame as tall as the row allows */
+#photo-frame {
+  position: relative; flex: 1; min-height: 0; max-height: 380px; aspect-ratio: 4 / 5; max-width: 100%; border-radius: 12px; overflow: hidden;
+  background: #0006; border: 2px solid var(--line); display: grid; place-items: center;
+}
+#photo-initials { font: italic 900 40px/1 var(--cond); color: #ffffff40; }
+#photo-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 15%; opacity: 0; }
+#photo-img.ready { opacity: 1; }
+#photo figcaption { width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 9px; line-height: 1.4; }
+#photo-credit { color: var(--muted); text-decoration: none; }
 #p-name { font-size: clamp(27px, 8.4vw, 46px); line-height: 1; font-style: italic; margin: 2px 0 6px; text-wrap: balance; }
 #price-row { min-height: 70px; }
 #price { font-size: clamp(46px, 14vw, 70px); font-weight: 900; line-height: .95; color: var(--gold); font-variant-numeric: tabular-nums; }
@@ -248,7 +265,7 @@ input {
 @media (max-height: 700px) and (max-width: 899px) {
   #auction { gap: 5px; }
   .bar { height: 34px; }
-  #card { min-height: 180px; padding-top: 4px; }
+  #card { min-height: 180px; padding-top: 8px; }
   #p-meta { font-size: 11px; }
   #price-row { min-height: 0; }
   #price { font-size: 40px; }
@@ -262,6 +279,8 @@ input {
 /* very short screens: phone browsers with toolbars showing */
 @media (max-height: 600px) and (max-width: 899px) {
   #jersey, #p-meta { display: none; }
+  #card { grid-template-rows: auto auto minmax(72px, 1fr) auto auto; }
+  #photo-initials { font-size: 26px; }
   #card { min-height: 140px; }
   #p-name { font-size: 24px; margin: 0; }
   #price { font-size: 34px; }
@@ -293,6 +312,7 @@ input {
   #price { font-size: 108px; }
   #holder { font-size: 20px; }
   #jersey { font-size: 240px; }
+  #photo figcaption { font-size: 11px; }
   .bid { min-height: 84px; }
   .bid b { font-size: 38px; }
   .slots { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }

@@ -183,6 +183,26 @@
     }).join('');
   }
 
+  // The player's picture, with the photographer credit the license asks for.
+  // Initials show while it loads, or when there is no free photo.
+  const photoImg = $('#photo-img');
+  photoImg.addEventListener('load', () => photoImg.classList.add('ready'));
+  function showPhoto(player) {
+    const photo = player.photo;
+    const url = photo ? photo.url : '';
+    $('#photo-initials').textContent = initials(player.name);
+    if (photoImg.dataset.url === url && photoImg.alt === player.name) return;
+    photoImg.dataset.url = url;
+    photoImg.alt = player.name;
+    photoImg.classList.remove('ready');
+    if (url) photoImg.src = url;
+    else photoImg.removeAttribute('src');
+    const credit = $('#photo-credit');
+    credit.textContent = photo ? `Photo: ${photo.artist} · ${photo.license}` : 'No free photo';
+    if (photo) credit.href = photo.page;
+    else credit.removeAttribute('href');
+  }
+
   function renderAuction() {
     show('auction');
     const lot = S.lot;
@@ -209,6 +229,7 @@
       : 'No bids yet. Opens at $1';
 
     const newLot = !prev || !prev.lot || prev.lot.seq !== lot.seq;
+    showPhoto(lot.player);
     if (newLot) {
       restart($('#card'), 'deal');
       Sound.play('whoosh');
