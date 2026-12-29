@@ -65,6 +65,7 @@ Player pictures on the bidding screen are freely licensed photos from Wikimedia 
 ## Rules worth knowing
 
 - A **Pass** applies to the current price. A new bid gives everyone another chance.
+- You can bid all your money. Once nobody can pay, empty categories are filled with random leftover players for free.
 - If you lose connection, your seat is held. After 60 seconds a simple bot plays for you until you return.
 
 ## Tests

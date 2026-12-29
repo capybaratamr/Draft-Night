@@ -258,11 +258,12 @@
     const bidding = lot.stage === 'bidding';
     $$('.bid').forEach((btn) => {
       const amount = lot.bid + Number(btn.dataset.inc);
-      btn.disabled = !bidding || mineHigh || !my.maxBid || amount > my.maxBid;
-      btn.querySelector('small').textContent = my.maxBid ? `bid $${amount}` : '';
+      const canBuy = filled(my) < 12 && my.money > 0;
+      btn.disabled = !bidding || mineHigh || !canBuy || amount > my.money;
+      btn.querySelector('small').textContent = canBuy ? `bid $${amount}` : '';
     });
     const passed = lot.passed.includes(S.you);
-    $('#pass-btn').disabled = !bidding || mineHigh || passed || my.maxBid <= lot.bid;
+    $('#pass-btn').disabled = !bidding || mineHigh || passed || filled(my) === 12 || my.money <= lot.bid;
     $('#pass-btn').textContent = passed ? 'Passed' : 'Pass';
 
     const picking = lot.stage === 'assign' && mineHigh;
@@ -271,13 +272,13 @@
     notice.textContent = picking ? `Tap a glowing category for ${lot.player.name}. It’s final!`
       : filled(my) === 12 ? 'Your build is complete. Sit back and watch.'
         : bidding && mineHigh ? 'You’re winning this one.'
-          : bidding && my.maxBid <= lot.bid ? 'Price is past your max bid.' : '';
+          : my.money === 0 ? 'Out of money. You’ll get free leftover players at the end.'
+            : bidding && my.money <= lot.bid ? 'Price is more than you have.' : '';
     const startedPicking = picking && !$('#auction').classList.contains('picking');
     $('#auction').classList.toggle('picking', picking);
     if (picking && navigator.vibrate && prev && prev.lot && prev.lot.stage !== 'assign') navigator.vibrate(80);
 
     $('#my-money').textContent = `$${my.money}`;
-    $('#my-max').textContent = `$${my.maxBid}`;
     $('#my-filled').textContent = `${filled(my)}/12`;
     setHTML($('#my-slots'), slotsHTML(my, picking));
     if (startedPicking) $('#my-slots').scrollIntoView({ block: 'nearest', behavior: 'smooth' });

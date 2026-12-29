@@ -27,11 +27,7 @@ function client() {
 function check(s) {
   const owned = [];
   for (const p of s.players) {
-    const pending = s.lot && s.lot.stage === 'assign' && s.lot.bidderId === p.id;
-    const empty = p.slots.filter((x) => !x).length - (pending ? 1 : 0);
     assert(p.money >= 0, `${p.name} went below $0`);
-    assert(p.money >= empty, `${p.name} can no longer afford $1 per empty category`);
-    assert.strictEqual(p.maxBid, empty ? p.money - (empty - 1) : 0);
     p.slots.forEach((x) => x && owned.push(x.name));
   }
   assert.strictEqual(new Set(owned).size, owned.length, 'a player was drafted twice');
@@ -58,7 +54,7 @@ function autoplay(c, style = Math.random) {
       if (style() < 0.05) return; // sometimes let the clock run out
       const open = me.slots.map((x, i) => (x ? -1 : i)).filter((i) => i >= 0);
       c.send('assign', { seq: lot.seq, category: open[Math.floor(style() * open.length)] });
-    } else if (lot.stage === 'bidding' && lot.bidderId !== s.you && me.maxBid > lot.bid && !lot.passed.includes(s.you)) {
+    } else if (lot.stage === 'bidding' && lot.bidderId !== s.you && me.money > lot.bid && !lot.passed.includes(s.you)) {
       setTimeout(() => {
         const r = style();
         if (r < 0.3) c.send('bid', { seq: lot.seq, amount: lot.bid + [1, 2, 5][Math.floor(style() * 3)] });
@@ -172,7 +168,7 @@ async function simultaneousBids() {
   assert(results.find((r) => r.error).error.startsWith('Beaten to it'));
   await waitFor(() => clients[2].state.lot.bid === 4, 2000, 'bid to reach everyone');
   // Bad input is refused.
-  const max = 35 - 11;
+  const max = 35; // all the money you have
   for (const amount of [max + 1, 4.5, -1, 0, '30', null]) {
     assert((await clients[2].send('bid', { seq, amount })).error, `accepted bid ${amount}`);
   }
@@ -201,7 +197,7 @@ async function disconnects() {
   await waitFor(() => quitter.state.lot, 3000, 'lot');
   const { seq } = quitter.state.lot;
   const quitterId = quitter.state.you;
-  await quitter.send('bid', { seq, amount: 24 }); // buy the first player
+  await quitter.send('bid', { seq, amount: 35 }); // everything, so nobody can outbid
   await waitFor(() => host.state.lot.stage === 'assign', 3000, 'assign');
   await quitter.send('assign', { seq, category: 3 });
   await waitFor(() => host.state.players.find((p) => p.id === quitterId).slots[3], 3000, 'slot filled');
@@ -213,7 +209,7 @@ async function disconnects() {
   assert((await again.send('rejoin', { code, token: quitter.token, strong: true })).ok);
   await waitFor(() => again.state, 3000, 'state after rejoin');
   const seat = again.state.players.find((p) => p.id === quitterId);
-  assert.strictEqual(seat.money, 11);
+  assert.strictEqual(seat.money, 0);
   assert(seat.slots[3] && !seat.bot);
   console.log('ok - refresh mid-auction keeps the seat');
 
@@ -251,9 +247,9 @@ async function skipAndSolo() {
       const me = s.players.find((p) => p.id === s.you);
       if (lot.stage === 'assign' && lot.bidderId === s.you) {
         c.send('assign', { seq: lot.seq, category: me.slots.findIndex((x) => !x) });
-      } else if (lot.stage === 'bidding' && c === a && lot.bidderId !== s.you && me.maxBid > lot.bid) {
+      } else if (lot.stage === 'bidding' && c === a && lot.bidderId !== s.you && me.money > lot.bid) {
         c.send('bid', { seq: lot.seq, amount: lot.bid + 1 });
-      } else if (lot.stage === 'bidding' && c === b && !lot.passed.includes(s.you) && me.maxBid > lot.bid) {
+      } else if (lot.stage === 'bidding' && c === b && !lot.passed.includes(s.you) && me.money > lot.bid) {
         c.send('pass', { seq: lot.seq });
       }
     });
@@ -269,6 +265,33 @@ async function skipAndSolo() {
   await waitFor(() => b.state.phase === 'done', 3000, 'done');
   clients.forEach((c) => c.socket.disconnect());
   console.log('ok - $1 picks for the last player, host skip');
+}
+
+async function allIn() {
+  const { clients } = await lobby(2);
+  const [a, b] = clients;
+  await a.send('start');
+  // A spends everything on the first player; B pays $1 for 12; A's other 11 are free leftovers.
+  for (const c of clients) {
+    c.listeners.push((s) => {
+      const lot = s.lot;
+      if (s.phase !== 'auction' || !lot) return;
+      const me = s.players.find((p) => p.id === s.you);
+      if (lot.stage === 'assign' && lot.bidderId === s.you) {
+        c.send('assign', { seq: lot.seq, category: me.slots.findIndex((x) => !x) });
+      } else if (lot.stage === 'bidding' && c === a && lot.bidderId !== s.you && me.money > lot.bid) {
+        c.send('bid', { seq: lot.seq, amount: me.money });
+      }
+    });
+  }
+  await waitFor(() => a.state.phase === 'reveal', 60000, 'reveal');
+  const [pa, pb] = [a, b].map((c) => a.state.players.find((p) => p.id === c.state.you));
+  assert.strictEqual(pa.money, 0);
+  assert.strictEqual(pb.money, 23);
+  assert(pa.slots.every(Boolean) && pb.slots.every(Boolean), 'a category was left empty');
+  assert.strictEqual(pa.slots.filter((x) => x.price === 0).length, 11);
+  clients.forEach((c) => c.socket.disconnect());
+  console.log('ok - bid everything, free leftover players at the end');
 }
 
 function poolAndOdds() {
@@ -314,6 +337,7 @@ function poolAndOdds() {
   await simultaneousBids();
   await disconnects();
   await skipAndSolo();
+  await allIn();
   await testMode();
   for (const n of [2, 3, 5, 6, 8]) await fullGame(n);
   console.log('ALL RULE TESTS PASSED');

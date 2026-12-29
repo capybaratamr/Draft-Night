@@ -201,17 +201,9 @@ class Room {
 
   empties(p) { return p.slots.filter((s) => !s).length; }
 
-  // Keeps $1 back for every other category still to fill.
-  maxBid(p) {
-    // A player already paid for but not yet placed counts as a filled category.
-    const pending = this.lot && this.lot.stage === 'assign' && this.lot.bidderId === p.id;
-    const e = this.empties(p) - (pending ? 1 : 0);
-    return e === 0 ? 0 : p.money - (e - 1);
-  }
-
   canOutbid(p) {
     const lot = this.lot;
-    return this.empties(p) > 0 && p.id !== lot.bidderId && this.maxBid(p) > lot.bid;
+    return this.empties(p) > 0 && p.id !== lot.bidderId && p.money > lot.bid;
   }
 
   start(playerId) {
@@ -233,7 +225,12 @@ class Room {
   nextLot() {
     this.clearBots();
     const unfinished = this.players.filter((p) => this.empties(p) > 0);
-    if (!unfinished.length) return this.startReveal();
+    // Only people with money can still buy. When there are none, the leftovers are handed out.
+    const buyers = unfinished.filter((p) => p.money > 0);
+    if (!buyers.length) {
+      this.fillLeftovers(unfinished);
+      return this.startReveal();
+    }
     const pid = this.queue.shift();
     this.lot = {
       seq: ++this.lotSeq,
@@ -248,9 +245,9 @@ class Room {
       duration: 0,
       want: new Map(), // bot price limits for this player
     };
-    if (unfinished.length === 1) {
-      // Last person standing gets every new player for $1.
-      const solo = unfinished[0];
+    if (buyers.length === 1) {
+      // The last person who can still pay gets every new player for $1.
+      const solo = buyers[0];
       this.lot.stage = 'solo';
       this.lot.bid = 1;
       this.lot.bidderId = solo.id;
@@ -263,6 +260,13 @@ class Room {
     this.later(T.bid, () => this.closeLot());
     this.broadcast();
     this.scheduleBots();
+  }
+
+  // Anyone who spent everything gets random unsold players, free, in their empty categories.
+  fillLeftovers(players) {
+    for (const p of players) {
+      p.slots = p.slots.map((s) => s || { pid: this.queue.shift(), price: 0 });
+    }
   }
 
   setClock(duration) {
@@ -282,7 +286,7 @@ class Room {
     if (lot.bidderId === p.id) return { error: 'You already have the high bid.' };
     // First bid to arrive wins a tie: a second bid for the same amount is no longer higher.
     if (amount <= lot.bid) return { error: `Beaten to it. Bid is $${lot.bid}.` };
-    if (amount > this.maxBid(p)) return { error: `Your max bid is $${this.maxBid(p)}.` };
+    if (amount > p.money) return { error: `You only have $${p.money}.` };
     lot.bid = amount;
     lot.bidderId = p.id;
     lot.passed.clear();
@@ -391,7 +395,7 @@ class Room {
       lot.want.set(bot.id, Math.max(1, Math.round(share * (0.4 + Math.random() * 1.3))));
     }
     const next = lot.bid + 1;
-    if (next <= Math.min(lot.want.get(bot.id), this.maxBid(bot))) this.bid(bot.id, seq, next);
+    if (next <= Math.min(lot.want.get(bot.id), bot.money)) this.bid(bot.id, seq, next);
     else this.pass(bot.id, seq);
   }
 
@@ -569,7 +573,6 @@ class Room {
         connected: p.connected,
         bot: p.bot,
         money: p.money,
-        maxBid: this.maxBid(p),
         slots: p.slots.map((s, i) => {
           if (!s) return null;
           const slot = { ...card(s.pid), price: s.price };
