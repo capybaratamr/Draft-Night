@@ -1,0 +1,83 @@
+/* "Primetime at midnight" — every colour, font and button style lives in this file. */
+:root {
+  /* base */
+  --ink: #04060d;
+  --navy: #0a1130;
+  --steel-1: #2a3354;
+  --steel-2: #161d38;
+  --steel-3: #0c1124;
+  --edge: #46527d;
+  --white: #f3f6ff;
+  --dim: #a7b2d6;
+  /* light */
+  --wood: #ffa446;
+  --wood-deep: #b35a14;
+  /* gold is ONLY for money, winning and the champion */
+  --money: #ffcc3d;
+  --alarm: #ff3347;
+  /* the eight player colours (their aura), in seat order */
+  --p0: #ff4a4a;
+  --p1: #3d8bff;
+  --p2: #86e43a;
+  --p3: #ff8a1e;
+  --p4: #a866ff;
+  --p5: #ff66c4;
+  --p6: #1fe0e8;
+  --p7: #eef1fb;
+  /* type */
+  --display: 'Barlow Condensed', 'Roboto Condensed', 'Arial Narrow', sans-serif;
+  --body: 'Barlow', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  /* shapes */
+  --cut: 12px;
+  --angled: polygon(var(--cut) 0, 100% 0, 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, 0 100%, 0 var(--cut));
+  --brushed: repeating-linear-gradient(100deg, #ffffff09 0 1px, transparent 1px 3px), linear-gradient(180deg, var(--steel-1), var(--steel-2) 55%, var(--steel-3));
+}
+
+.ico { width: 1em; height: 1em; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; vertical-align: -.12em; }
+.ico.solid { fill: currentColor; stroke: none; }
+
+/* ---------- arena backdrop ---------- */
+#arena { position: fixed; inset: 0; z-index: -1; overflow: hidden; background: radial-gradient(130% 80% at 50% 12%, #17245a 0%, var(--navy) 38%, var(--ink) 76%); display: none; }
+body.hud #arena { display: block; }
+body.hud #court { display: none; }
+#arena .floor {
+  position: absolute; left: -60%; right: -60%; bottom: -6%; height: 48%; transform-origin: 50% 100%; transform: perspective(520px) rotateX(58deg);
+  background:
+    radial-gradient(50% 70% at 50% 45%, #ffbe6a55, transparent 70%),
+    repeating-linear-gradient(90deg, #0000 0 46px, #00000066 46px 48px),
+    repeating-linear-gradient(90deg, #5c2f0e 0 48px, #6d3a12 48px 96px, #4e270b 96px 144px);
+  -webkit-mask: linear-gradient(transparent, #000 45%); mask: linear-gradient(transparent, #000 45%);
+  opacity: .55;
+}
+#arena .beam { position: absolute; top: -12%; width: 52%; height: 92%; background: linear-gradient(180deg, #cfe0ff30, transparent 85%); clip-path: polygon(44% 0, 56% 0, 100% 100%, 0 100%); transform-origin: 50% 0; animation: sway 11s ease-in-out infinite alternate; }
+#arena .beam:nth-child(2) { left: -12%; rotate: -16deg; }
+#arena .beam:nth-child(3) { right: -12%; rotate: 16deg; animation-delay: -6s; }
+#arena .haze { position: absolute; inset: 30% -20% 0; background: radial-gradient(40% 30% at 30% 60%, #5a6cc022, transparent), radial-gradient(45% 35% at 75% 45%, #ffa44616, transparent); animation: drift 24s linear infinite alternate; }
+#arena canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+@keyframes sway { to { transform: rotate(5deg); } }
+@keyframes drift { to { transform: translateX(9%); } }
+
+/* ---------- buttons: one look, five states, everywhere ---------- */
+body.hud .btn, body.hud .bid, body.hud .tool, body.hud .chips button, body.hud #tray button, body.hud #mute {
+  --face: var(--brushed);
+  --strip: #8fa3ff;
+  --label: var(--white);
+  position: relative; min-height: 48px; border: 0; border-radius: 0; clip-path: var(--angled); cursor: pointer;
+  background: var(--face); color: var(--label);
+  font: 800 18px/1.05 var(--display); text-transform: uppercase; letter-spacing: .04em;
+  box-shadow: inset 0 2px 0 var(--strip), inset 0 -5px 0 #0009, inset 0 0 0 1px #ffffff1c;
+  transition: transform .08s, filter .12s;
+}
+@media (hover: hover) { body.hud :is(.btn, .bid, .tool, .chips button, #tray button, #mute, .rival, button.slot):hover:not(:disabled) { filter: brightness(1.22); } }
+body.hud :is(.btn, .bid, .tool, .chips button, #tray button, #mute, .rival, button.slot):active:not(:disabled) {
+  transform: translateY(3px) scale(.98); filter: brightness(.88);
+}
+body.hud :is(.btn, .bid, .tool, .chips button, #tray button, #mute):active:not(:disabled) { box-shadow: inset 0 2px 0 var(--strip), inset 0 -1px 0 #0009; }
+body.hud :is(.btn, .bid, .tool, .chips button, #tray button):disabled { filter: saturate(.15) brightness(.55); opacity: 1; cursor: default; }
+body.hud .chips button.on { --face: linear-gradient(180deg, var(--c), color-mix(in srgb, var(--c) 55%, #000)); --strip: #fff; --label: #07090f; }
+body.hud .btn.wood, body.hud .bid, body.hud .btn.primary {
+  --face: repeating-linear-gradient(96deg, #ffffff12 0 2px, transparent 2px 7px), linear-gradient(180deg, #ffbc66, var(--wood) 45%, var(--wood-deep));
+  --strip: #ffe3bd; --label: #1d0d00;
+}
+body.hud .btn.allin { --face: linear-gradient(180deg, #ff6170, #c3142a 60%, #7d0717); --strip: #ffb0b8; --label: #fff; }
+body.hud :focus-visible { outline: 3px solid var(--white); outline-offset: -5px; }

@@ -54,7 +54,7 @@ window.Show = (() => {
     text(g, str, x, y, size, { ...opts, scale: lerp(3.2, 1, k), alpha: k * (opts && opts.alpha !== undefined ? opts.alpha : 1) });
   }
   function wrapped(str, x, y, size, max) {
-    g.font = `700 ${size}px system-ui, sans-serif`;
+    g.font = `700 ${size}px Barlow, system-ui, sans-serif`;
     const lines = [''];
     for (const word of str.split(' ')) {
       const next = lines[lines.length - 1] ? `${lines[lines.length - 1]} ${word}` : word;
@@ -164,7 +164,7 @@ window.Show = (() => {
         box(r, m, known.join(' v ') || '?', '#39436a', true);
       }
     }));
-    box(total, 0, '🏆', '#ffc93c', false);
+    box(total, 0, 'CHAMP', '#ffcc3d', false);
     if (move) {
       const pts = path(move.r, move.m);
       const lens = pts.slice(1).map((p, i) => Math.hypot(p[0] - pts[i][0], p[1] - pts[i][1]));
@@ -412,7 +412,7 @@ window.Show = (() => {
     // ---- lettering (does not move with the camera) ----
     const nameSize = Math.min(h * 0.085, w * 0.085);
     const titleY = h * (h < 500 ? 0.08 : 0.075);
-    text(g, game.title, w / 2, titleY, clamp(nameSize * 0.55, 12, 26), { color: '#ffc93c', alpha: span(t, 0, 250) });
+    text(g, game.title, w / 2, titleY, clamp(nameSize * 0.55, 12, 26), { color: '#ffa446', alpha: span(t, 0, 250) });
     const fade = u < 0 ? 1 : 1 - span(u, 1400, 1650);
     for (const i of [0, 1]) {
       const x = w * (i ? 0.75 : 0.25);
@@ -425,11 +425,11 @@ window.Show = (() => {
         });
       }
     }
-    if (t < 2000) slam('VS', w / 2, h * 0.34, nameSize * 0.9, t, 950, { color: '#ffc93c', alpha: 1 - span(t, 1800, 2000) });
+    if (t < 2000) slam('VS', w / 2, h * 0.34, nameSize * 0.9, t, 950, { color: '#ffa446', alpha: 1 - span(t, 1800, 2000) });
     // which aura style each side is using
     if (t > 900 && t < 2600) {
       for (const i of [0, 1]) {
-        text(g, `${sides[i].aura.style.name.toUpperCase()} AURA`, w * (i ? 0.75 : 0.25), h * 0.91, clamp(nameSize * 0.45, 10, 20), {
+        text(g, `${sides[i].aura.style.name.toUpperCase()} AURA`, w * (i ? 0.75 : 0.25), h * 0.805, clamp(nameSize * 0.45, 10, 20), {
           color: sides[i].aura.style.accent, alpha: span(t, 900, 1100) * (1 - span(t, 2300, 2600)), max: w * 0.44,
         });
       }
@@ -449,7 +449,7 @@ window.Show = (() => {
       const y = h * (i ? 0.47 : 0.455);
       const size = clamp(nameSize * 0.34, 10, 19);
       g.save();
-      g.font = `800 ${size}px system-ui, sans-serif`;
+      g.font = `800 ${size}px Barlow, system-ui, sans-serif`;
       const wide = Math.min(w * 0.46, g.measureText(line).width + size * 1.4);
       g.globalAlpha = early ? span(t, 1100, 1300) * (1 - span(t, 3050, 3300)) : 0.9;
       g.fillStyle = '#fff';
@@ -598,7 +598,7 @@ window.Show = (() => {
         g.restore();
       });
       if (n === 2) {
-        g.fillStyle = '#ffc93c';
+        g.fillStyle = '#ffcc3d';
         if (side) g.fillRect(W / 2 - 2, 0, 4, H); else g.fillRect(0, H / 2 - 2, W, 4);
       }
       games.forEach((game) => personal(game, time));
@@ -618,7 +618,7 @@ window.Show = (() => {
         backdrop(W, H, now() / 1000, 1, '#ff7a1a');
         drawBracket(W, H, rounds, null, 0, '#fff', ease.out(span(t, 350, 800)));
         slam('TOURNAMENT', W / 2, H * 0.14, Math.min(W * 0.15, H * 0.11), t, 0, { max: W * 0.9, glowColor: '#ff7a1a' });
-        slam('TIME', W / 2, H * 0.25, Math.min(W * 0.15, H * 0.11), t, 180, { color: '#ffc93c' });
+        slam('TIME', W / 2, H * 0.25, Math.min(W * 0.15, H * 0.11), t, 180, { color: '#ffa446' });
         g.restore();
         flash(W, H, t, 230, 0.4);
       },
@@ -685,11 +685,11 @@ window.Show = (() => {
           top3(s.p).forEach((r, j) => {
             const at = 2500 + j * 270 + i * 90;
             const y2 = H * (0.765 + j * 0.062);
-            slam(String(r.rating), x, y2, Math.min(W * 0.075, H * 0.042), t, at, { color: r.rating >= 90 ? '#ffc93c' : '#fff' });
+            slam(String(r.rating), x, y2, Math.min(W * 0.075, H * 0.042), t, at, { color: r.rating >= 90 ? '#ffcc3d' : '#fff' });
             slam(`${r.cat.toUpperCase()} · ${r.name}`, x, y2 + H * 0.027, Math.min(W * 0.032, H * 0.017), t, at, { max: W * 0.46, color: '#aab2d0', italic: false });
           });
         });
-        slam('THE FINAL', W / 2, H * 0.09, Math.min(W * 0.13, H * 0.09), t, 1500, { color: '#ffc93c' });
+        slam('THE FINAL', W / 2, H * 0.09, Math.min(W * 0.13, H * 0.09), t, 1500, { color: '#ffa446' });
       },
     };
   }
@@ -900,7 +900,7 @@ window.Show = (() => {
       const art = model('trophy'); // rendered in Blender; drawn by hand until it loads
       if (art) {
         g.save();
-        glow(g, '#ffc93c', x, y - s * 0.6, s * 1.2, 0.55);
+        glow(g, '#ffcc3d', x, y - s * 0.6, s * 1.2, 0.55);
         g.drawImage(art, x - s * 0.52, y - s * 1.27, s * 1.04, s * 1.3);
         g.restore();
         return;
@@ -911,7 +911,7 @@ window.Show = (() => {
       gold.addColorStop(0.55, '#ffd24a');
       gold.addColorStop(1, '#d4941c');
       g.save();
-      glow(g, '#ffc93c', x, y - s * 0.45, s, 0.55);
+      glow(g, '#ffcc3d', x, y - s * 0.45, s, 0.55);
       g.translate(x, y);
       g.scale(s / 100, s / 100);
       g.fillStyle = gold;
@@ -1102,7 +1102,7 @@ window.Show = (() => {
           g.fill();
           g.restore();
           trophy(tx, ty, size);
-          shockwave(g, tx, ty - size / 2, h, '#ffc93c', span(t, 12100, 12600));
+          shockwave(g, tx, ty - size / 2, h, '#ffcc3d', span(t, 12100, 12600));
         }
 
         // fireworks and confetti
@@ -1112,7 +1112,7 @@ window.Show = (() => {
             fire = rand(0.4, 0.7);
             const cx = rand(W * 0.1, W * 0.9);
             const cy = rand(H * 0.08, H * 0.42);
-            const color = Math.random() < 0.65 ? '#ffc93c' : champ.color;
+            const color = Math.random() < 0.65 ? '#ffcc3d' : champ.color;
             for (let i = 0; i < 46 * perf.q + 10; i++) {
               const angle = rand(0, TAU);
               const v = rand(60, 250);
@@ -1122,7 +1122,7 @@ window.Show = (() => {
           }
           if (party.list.length < 340 * perf.q) {
             for (let i = 0; i < 3; i++) {
-              party.add({ kind: 'dot', x: rand(0, W), y: -10, vx: rand(-40, 40), vy: rand(90, 200), size: rand(6, 12), life: H / 100, color: [champ.color, champ.color, '#ffc93c', '#ffffff'][Math.floor(rand(0, 4))] });
+              party.add({ kind: 'dot', x: rand(0, W), y: -10, vx: rand(-40, 40), vy: rand(90, 200), size: rand(6, 12), life: H / 100, color: [champ.color, champ.color, '#ffcc3d', '#ffffff'][Math.floor(rand(0, 4))] });
             }
           }
         }
@@ -1143,7 +1143,7 @@ window.Show = (() => {
         const nameY = H * (tall ? 0.105 : 0.12);
         const nameSize = Math.min(H * (tall ? 0.1 : 0.17), W * 0.24);
         slam(hero.name, W / 2, nameY, nameSize, t, 12300, { max: W * (tall ? 0.9 : 0.62), color: '#fff', glowColor: champ.color });
-        slam('CHAMPION', W / 2, nameY + nameSize * 0.72, nameSize * 0.48, t, 12700, { max: W * 0.8, color: '#ffc93c' });
+        slam('CHAMPION', W / 2, nameY + nameSize * 0.72, nameSize * 0.48, t, 12700, { max: W * 0.8, color: '#ffcc3d' });
         const phrase = champ.persona && champ.persona.phrase;
         if (phrase && t > 13100) {
           text(g, `“${phrase}”`, W / 2, nameY + nameSize * 1.14, clamp(nameSize * 0.2, 12, 24), { color: '#fff', alpha: span(t, 13100, 13500), max: W * 0.9 });

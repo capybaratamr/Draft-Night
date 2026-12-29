@@ -18,7 +18,7 @@
   const NOBODY = { id: null, money: 0, slots: Array(12).fill(null), chem: { bonus: 0, notes: [] } };
   const me = () => S.players.find((p) => p.id === S.you) || NOBODY;
   const full = (p) => S.cats.every((i) => p.slots[i]);
-  const badges = (p) => `${p.crown ? ' 👑' : ''}${p.plunger ? ' 🪠' : ''}`;
+  const marks = (p) => `${p.crown ? Art.ui('crown') : ''}${p.plunger ? Art.ui('plunger') : ''}${p.bot ? Art.ui('bot') : p.connected ? '' : Art.ui('wait')}`;
   const byId = (id) => S.players.find((p) => p.id === id);
   const filled = (p) => p.slots.filter(Boolean).length;
   const initials = (name) => name.split(/[\s-]+/).map((w) => w[0]).join('').slice(0, 3).toUpperCase();
@@ -34,7 +34,10 @@
       el._html = html;
     }
   }
+  let onScreen = 'home';
   function show(id) {
+    if (id !== onScreen) restart($('#wipe'), 'go');
+    onScreen = id;
     $$('.screen').forEach((el) => { el.hidden = el.id !== id; });
   }
   function toast(msg) {
@@ -118,7 +121,8 @@
 
   $('#name').value = localStorage.getItem('bbd-name') || '';
   $('#code').value = urlRoom;
-  if (urlRoom) $('#create-btn').classList.add('ghost');
+  // The code box appears once someone says they are joining.
+  if (urlRoom) $('#join-field').hidden = false;
 
   function enter(event, data) {
     const name = $('#name').value.trim();
@@ -133,8 +137,12 @@
   }
   $('#home-form').addEventListener('submit', (e) => {
     e.preventDefault();
+    if ($('#join-field').hidden) {
+      $('#join-field').hidden = false;
+      return $('#code').focus();
+    }
     const code = $('#code').value.trim().toUpperCase();
-    if (code.length !== 4) return toast('Enter the 4-letter code, or create a room.');
+    if (code.length !== 4) return toast('Enter the 4-letter room code.');
     enter('join', { code });
   });
   $('#create-btn').addEventListener('click', () => enter('create', {}));
@@ -162,16 +170,27 @@
     }
   });
 
+  $('#copy-btn').addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(S.code);
+      toast('Code copied');
+    } catch {
+      toast(`The code is ${S.code}`);
+    }
+  });
+
   function renderLobby() {
     show('lobby');
     $('#lobby-code').textContent = S.code;
     $('#share-link').textContent = shareUrl();
-    setHTML($('#lobby-list'), S.players.map((p) => `
-      <li style="--c:${p.color}">
-        <span class="dot"></span><span class="who">${esc(p.name)}${badges(p)}${p.titles ? ` 🏆×${p.titles}` : ''}</span>
-        ${p.id === S.you ? '<em>You</em>' : ''}${p.id === S.hostId ? '<em class="host">Host</em>' : ''}
-        ${p.connected ? '' : '<em>Reconnecting</em>'}
-      </li>`).join(''));
+    setHTML($('#lobby-list'), Array.from({ length: 8 }, (_, i) => {
+      const p = S.players[i];
+      if (!p) return '<li class="pedestal"><span class="mark"></span><div class="base"><span class="who">Open</span><span class="tags"></span></div></li>';
+      return `<li class="pedestal on ${p.connected ? '' : 'away'}" style="--c:${p.color}"><span class="mark">${Art.seat(p.seat)}</span>
+        <div class="base"><span class="who">${esc(p.name)}</span>
+        <span class="tags">${p.id === S.you ? 'You' : ''}${p.id === S.hostId ? ' Host' : ''}${marks(p)}${p.titles ? ` ×${p.titles}` : ''}</span></div></li>`;
+    }).join(''));
+    fitAll('#lobby-list .who', 9);
     const host = S.you === S.hostId;
     $('#start-btn').hidden = !host;
     $('#start-btn').disabled = S.players.length < 2;
@@ -187,26 +206,59 @@
       const cat = S.categories[i];
       const s = p.slots[i];
       const tag = pickable && !s ? 'button' : 'div';
-      return `<${tag} class="slot ${s ? 'full' : ''} ${pickable && !s ? 'pick' : ''}" data-cat="${i}">
-        <small>${cat}</small><span>${s ? esc(lastName(s.name)) : pickable ? 'Tap' : '—'}</span></${tag}>`;
+      return `<${tag} class="slot ${s ? 'full' : ''} ${pickable && !s ? 'pick' : ''}" data-cat="${i}" aria-label="${cat}: ${s ? esc(s.name) : 'empty'}">
+        ${Art.cat(i)}<small>${cat}</small>${s ? `<span>${esc(lastName(s.name))}</span><i>${Art.ui('lock')}</i>` : ''}</${tag}>`;
     }).join('');
   }
+  const fitAll = (selector, min) => $$(selector).forEach((el) => Art.fit(el, min));
+  const fitAuction = () => {
+    Art.fit($('#p-name'), 15);
+    fitAll('#stamp span', 10);
+    Art.fit($('#holder'), 9);
+    fitAll('#rivals .who', 8);
+    fitAll('#my-slots .slot span', 7);
+  };
+  window.addEventListener('resize', () => { if (S && S.phase === 'auction') fitAuction(); });
+  if (document.fonts) document.fonts.ready.then(() => { if (S && S.phase === 'auction') fitAuction(); });
 
-  // The player's picture, with the photographer credit the license asks for.
-  // Initials show while it loads, or when there is no free photo.
-  const photoImg = $('#photo-img');
-  photoImg.addEventListener('load', () => photoImg.classList.add('ready'));
-  function showPhoto(player) {
+  // The winner's card shrinks away to whoever bought it. Looks only; nothing waits for it.
+  function flyCard(player, holder, to) {
+    if (!to || matchMedia('(prefers-reduced-motion: reduce)').matches || !document.body.animate) return;
+    const from = $('#card').getBoundingClientRect();
+    const end = to.getBoundingClientRect();
+    const ghost = document.createElement('div');
+    ghost.className = 'ghost-card';
+    ghost.style.cssText = `--c:${holder.color};left:${from.left}px;top:${from.top}px;width:${from.width}px;height:${from.height}px`;
+    ghost.innerHTML = `<img src="${esc($('#p-art').src)}" alt="" referrerpolicy="no-referrer"><span>${esc(player.name)}</span>`;
+    document.body.append(ghost);
+    const dx = end.left + end.width / 2 - (from.left + from.width / 2);
+    const dy = end.top + end.height / 2 - (from.top + from.height / 2);
+    ghost.animate([
+      { transform: 'none', opacity: 1 },
+      { transform: `translate(${dx * 0.3}px, ${dy * 0.3 - 30}px) scale(.55) rotate(-6deg)`, opacity: 1, offset: 0.4 },
+      { transform: `translate(${dx}px, ${dy}px) scale(${end.width / from.width}, ${end.height / from.height})`, opacity: 0.2 },
+    ], { duration: 520, easing: 'cubic-bezier(.5,0,.3,1)' }).onfinish = () => ghost.remove();
+  }
+
+  // The player's photo, with the credit its license asks for. A drawn pose stands in
+  // for mystery players, anyone without a free photo, or a photo that fails to load.
+  const portrait = $('#p-art');
+  const artBox = $('#card .art');
+  portrait.addEventListener('error', () => {
+    if (!artBox.classList.contains('photo')) return;
+    artBox.classList.remove('photo');
+    portrait.src = portrait.dataset.pose;
+  });
+  function showPortrait(player) {
     const photo = player.photo;
-    const url = photo ? photo.url : '';
-    $('#photo-initials').textContent = player.mystery ? '?' : initials(player.name);
-    if (photoImg.dataset.url === url && photoImg.alt === player.name) return;
-    photoImg.dataset.url = url;
-    photoImg.alt = player.name;
-    photoImg.classList.remove('ready');
-    if (url) photoImg.src = url;
-    else photoImg.removeAttribute('src');
-    const credit = $('#photo-credit');
+    portrait.dataset.pose = Art.art(player);
+    const src = photo ? photo.url : portrait.dataset.pose;
+    if (portrait.dataset.src === src && portrait.alt === player.name) return;
+    portrait.dataset.src = src;
+    portrait.alt = player.name;
+    artBox.classList.toggle('photo', !!photo);
+    portrait.src = src;
+    const credit = $('#p-credit');
     credit.textContent = photo ? `Photo: ${photo.artist} · ${photo.license}` : player.mystery ? 'Revealed when sold' : 'No free photo';
     if (photo) credit.href = photo.page;
     else credit.removeAttribute('href');
@@ -218,28 +270,34 @@
     const my = me();
     const holder = byId(lot.bidderId);
     const mineHigh = lot.bidderId === S.you;
-    $('#a-code').textContent = `Room ${S.code}`;
-    const total = S.players.length * S.cats.length;
-    $('#a-progress').textContent = `Pick ${Math.min(total, S.players.reduce((n, p) => n + filled(p), 0) + 1)} of ${total}${S.twist ? ` · ${S.rule}` : ''}`;
+    const size = S.cats.length;
+    $('#auction').style.setProperty('--c', my.color || 'var(--wood)');
+    setHTML($('#a-code'), `<small>Room</small>${S.code}`);
+    const total = S.players.length * size;
+    setHTML($('#a-progress'), `<small>${S.twist ? esc(S.rule) : 'Pick'}</small>${Math.min(total, S.players.reduce((n, p) => n + filled(p), 0) + 1)} / ${total}`);
 
-    setHTML($('#rivals'), S.players.filter((p) => p.id !== S.you).map((p) => `
-      <button class="rival ${p.id === lot.bidderId ? 'lead' : ''} ${p.connected ? '' : 'away'}" data-id="${p.id}" style="--c:${p.color}">
-        <span class="who">${p.bot ? '🤖 ' : p.connected ? '' : '⏳ '}${esc(p.name)}${badges(p)}</span>
-        <span class="num"><b>$${p.money}</b> ${filled(p)}/${S.cats.length}${lot.passed.includes(p.id) ? ' · pass' : ''}</span>
+    setHTML($('#rivals'), S.players.map((p) => `
+      <button class="rival ${p.id === lot.bidderId ? 'lead' : ''} ${p.id === S.you ? 'me' : ''} ${p.connected ? '' : 'away'}" data-id="${p.id}" style="--c:${p.color}">
+        <span class="who">${esc(p.name)}</span>${Art.seat(p.seat)}
+        <span class="pips">${S.cats.map((i) => `<i class="${p.slots[i] ? 'on' : ''}"></i>`).join('')}</span>
+        <span class="num"><b>$${p.money}</b> ${lot.passed.includes(p.id) ? 'pass' : `${filled(p)}/${size}`}${marks(p)}</span>
       </button>`).join(''));
+    setHTML($('#feed'), `<h4>Latest picks</h4>${[...S.history].reverse().slice(0, 9).map((h) => {
+      const p = byId(h.team);
+      return p ? `<div style="--c:${p.color}">${Art.seat(p.seat)}<span>${esc(h.name)}</span>${Art.cat(h.category)}<b>${h.price ? `$${h.price}` : 'free'}</b></div>` : '';
+    }).join('') || '<div><span>No picks yet.</span></div>'}`);
 
     $('#p-meta').textContent = `${lot.player.pos} · ${lot.player.era}`;
     $('#p-name').textContent = lot.player.name;
-    $('#jersey').textContent = lot.player.mystery ? '?' : initials(lot.player.name);
+    showPortrait(lot.player);
     $('#price').textContent = lot.free ? 'FREE' : lot.stage === 'snake' ? 'PICK' : lot.bid ? `$${lot.bid}` : '$0';
     $('#price').classList.toggle('none', !lot.bid && !lot.free);
-    const doing = { bidding: mineHigh ? 'have the high bid' : 'has the high bid', snake: mineHigh ? 'are up' : 'is picking' }[lot.stage] || '';
-    $('#holder').innerHTML = holder
-      ? `<span style="color:${holder.color}">${mineHigh ? 'YOU' : esc(holder.name)}</span> ${doing}`
-      : 'No bids yet. Opens at $1';
+    $('#price-label').textContent = lot.stage === 'snake' ? 'Picking' : holder ? 'High bid' : 'Current bid';
+    setHTML($('#holder'), holder
+      ? `<span style="color:${holder.color}">${Art.seat(holder.seat)}${mineHigh ? 'YOU' : esc(holder.name)}</span>`
+      : 'Opens at $1');
 
     const newLot = !prev || !prev.lot || prev.lot.seq !== lot.seq;
-    showPhoto(lot.player);
     if (newLot) {
       restart($('#card'), 'deal');
       Sound.play('whoosh');
@@ -248,9 +306,11 @@
       Sound.play(lot.allIn ? 'boom' : 'bid');
       if (lot.allIn) restart($('#auction'), 'shake');
     }
-    if (prev && prev.lot && prev.lot.stage !== lot.stage) {
+    const changed = prev && prev.lot && prev.lot.stage !== lot.stage;
+    if (changed) {
       if (lot.stage === 'assign') {
         const jingle = holder && holder.persona && holder.persona.jingle;
+        Sound.play('stamp');
         if (jingle && jingle.length) Sound.jingle(jingle);
         else Sound.play('sold');
       }
@@ -265,15 +325,24 @@
     const stamp = {
       bidding: '',
       snake: '',
-      steal: 'SOLD… unless someone steals',
+      steal: 'unless someone steals',
       solo: `${who} ${mineHigh ? 'get' : 'gets'} this player for $1`,
-      assign: `${verdict ? `${verdict}! ` : ''}${mineHigh ? (lot.free ? 'Pick a spot' : 'SOLD to you!') : `${who} is choosing…`}`,
+      assign: `${verdict ? `${verdict}! ` : ''}${mineHigh ? (lot.free ? 'Pick a spot' : 'To you!') : `${who} is choosing…`}`,
       sold: lot.category === null ? '' : `${lot.free || S.settings.draft === 'snake' ? '' : verdict ? `${verdict} · ` : ''}${who}: ${S.categories[lot.category]}${lot.auto ? ' (time ran out)' : ''}`,
-      unsold: 'No bids. Back of the line',
+      unsold: 'Back of the line',
     }[lot.stage];
-    $('#stamp').textContent = stamp;
-    $('#stamp').className = stamp ? `on ${lot.stage}` : '';
-    $('#card').style.setProperty('--hold', holder ? holder.color : 'transparent');
+    const headline = { steal: 'Sold', solo: lot.free ? 'Free' : 'Sold', assign: lot.free ? 'Free' : 'Sold', unsold: 'No bids' }[lot.stage] || '';
+    const stampEl = $('#stamp');
+    setHTML(stampEl, stamp ? `<b>${headline}</b><span>${esc(stamp)}</span>` : '');
+    // the big stamp lands once and clears off; the strip at the top of the card stays
+    if (changed && headline && prev.lot.stage === 'bidding') {
+      $('#slam').textContent = headline;
+      restart($('#slam'), 'on');
+    } else if (newLot) $('#slam').classList.remove('on');
+    stampEl.style.setProperty('--c', holder ? holder.color : '');
+    stampEl.className = stamp ? `on ${lot.stage}` : '';
+    $('#stage').style.setProperty('--hold', holder ? holder.color : 'transparent');
+    $('#stage').classList.toggle('held', !!holder && lot.stage !== 'snake');
 
     const bidding = lot.stage === 'bidding';
     $$('.bid').forEach((btn) => {
@@ -291,23 +360,32 @@
     const notice = $('#notice');
     notice.className = picking ? 'urgent' : '';
     const chosen = snaking && picking ? lot.board[Party.choice()].name : lot.player.name;
-    notice.textContent = picking ? `${lot.free ? 'Free pick! ' : ''}Tap a glowing category for ${chosen}. It’s final!`
+    notice.textContent = picking ? `${lot.free ? 'Free pick! ' : ''}Tap a lit locker for ${chosen}. It’s final!`
       : snaking ? 'Your turn: tap a player above.'
         : full(my) ? 'Your build is complete. Sit back and watch.'
           : bidding && mineHigh ? 'You’re winning this one.'
             : lot.stage === 'snake' ? ''
-              : my.money === 0 ? 'Out of money. At the end you’ll see free leftovers and pick where they go.'
+              : my.money === 0 ? 'Out of money. Free leftovers come at the end.'
                 : bidding && my.money <= lot.bid ? 'Price is more than you have.' : '';
-    const startedPicking = picking && !$('#auction').classList.contains('picking');
     $('#auction').classList.toggle('picking', picking);
     if (picking && navigator.vibrate && prev && prev.lot && prev.lot.stage !== 'assign') navigator.vibrate(80);
 
-    $('#my-money').textContent = `$${my.money}`;
-    $('#my-filled').textContent = `${filled(my)}/${S.cats.length}`;
+    const money = $('#my-money');
+    if (money.textContent && money.textContent !== `$${my.money}`) restart(money, 'tick');
+    money.textContent = `$${my.money}`;
+    $('#my-max').textContent = `$${full(my) ? 0 : my.money}`;
+    $('#my-filled').textContent = `${filled(my)}/${size}`;
     $('#my-chem').textContent = `+${my.chem.bonus}`;
     $('#my-chem').title = my.chem.notes.join(', ');
     setHTML($('#my-slots'), slotsHTML(my, picking));
-    if (startedPicking) $('#my-slots').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    fitAuction();
+
+    // someone's pick just landed: fly the card there and snap it into the locker
+    if (changed && lot.stage === 'sold' && holder && lot.category !== null) {
+      const slot = mineHigh ? $(`#my-slots [data-cat="${lot.category}"]`) : null;
+      flyCard(lot.player, holder, slot || $(`#rivals [data-id="${holder.id}"]`));
+      if (slot) restart(slot, 'snap');
+    }
   }
 
   function restart(el, cls) {
@@ -363,23 +441,58 @@
     const rated = S.cats.map((i) => p.slots[i]).filter((s) => s && s.rating !== undefined);
     const avg = rated.length === S.cats.length ? Math.round(rated.reduce((n, s) => n + s.rating, 0) / rated.length) + p.chem.bonus : null;
     return `<div class="build" style="--c:${p.color}">
-      <h3>${esc(title || p.name)}${avg === null ? ` <em>$${p.money} left</em>` : ` <em>OVR ${avg}</em>`}</h3>
+      <div class="build-head">${Art.seat(p.seat)}<h3>${esc(title || p.name)}</h3><em>${avg === null ? `$${p.money}<small> left</small>` : `<small>OVR</small>${avg}`}</em></div>
       ${p.chem.bonus ? `<p class="chem">Chemistry +${p.chem.bonus}: ${esc(p.chem.notes.join(', '))}</p>` : ''}
-      <table>${S.cats.map((i) => {
+      <div class="lockers">${S.cats.map((i) => {
         const cat = S.categories[i];
         const s = p.slots[i];
-        const tier = s && s.rating !== undefined ? (s.rating >= 90 ? 'elite' : s.rating >= 75 ? 'good' : s.rating >= 50 ? 'mid' : 'bad') : '';
-        return `<tr><th>${cat}</th><td>${s ? esc(s.name) : '<span class="muted">empty</span>'}</td>
-          <td class="rt ${tier}">${s ? (s.rating !== undefined ? s.rating : `$${s.price}`) : ''}</td></tr>`;
-      }).join('')}</table></div>`;
+        const r = s && s.rating;
+        const tier = r === undefined || !s ? '' : r >= 95 ? 'elite shown' : r >= 75 ? 'good' : r >= 50 ? '' : 'bad';
+        return `<div class="locker-tile ${s ? tier : 'empty'}"><small>${Art.cat(i)}${cat}</small>
+          <b>${s ? (r !== undefined ? r : `$${s.price}`) : '–'}</b><span>${s ? esc(s.name) : 'Empty'}</span></div>`;
+      }).join('')}</div></div>`;
+  }
+
+  // At the reveal the numbers count up, one category at a time.
+  function countUp(root) {
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    root.querySelectorAll('.lockers').forEach((grid) => [...grid.children].forEach((tile, n) => {
+      const num = tile.querySelector('b');
+      const target = Number(num.textContent);
+      if (!Number.isFinite(target)) return;
+      const elite = tile.classList.contains('elite');
+      tile.classList.add('waiting');
+      tile.classList.remove('shown');
+      num.textContent = '0';
+      setTimeout(() => {
+        tile.classList.remove('waiting');
+        const start = performance.now();
+        (function step(now) {
+          const t = Math.min(1, Math.max(0, (now - start) / 280));
+          num.textContent = String(Math.round(target * t));
+          if (t < 1) requestAnimationFrame(step);
+          else if (elite) { tile.classList.add('shown'); Sound.play('shine'); }
+        })(start);
+      }, 500 + n * 300);
+    }));
   }
 
   let modalId = null;
+  // During the draft a build is shown as their locker room; afterwards as the ratings table.
+  function paintModal(p) {
+    setHTML($('#modal-body'), S.phase === 'auction'
+      ? `<div class="locker" style="--c:${p.color}"><div class="locker-head">${Art.seat(p.seat)}<h3>${esc(p.name)}</h3><b>$${p.money}</b></div>
+          <div class="slots">${slotsHTML(p, false)}</div></div>`
+      : buildHTML(p));
+    fitAll('#modal .slot span', 9);
+    fitAll('#modal .build-head h3', 15);
+    fitAll('#modal .locker-head h3', 15);
+  }
   function openBuild(id) {
     const p = byId(id);
     if (!p) return;
     modalId = id;
-    setHTML($('#modal-body'), buildHTML(p));
+    paintModal(p);
     $('#modal').hidden = false;
   }
   $('#modal').addEventListener('click', (e) => {
@@ -404,6 +517,9 @@
     $('#reveal .skip-btn').hidden = S.you !== S.hostId;
     const order = [...S.players].sort((a, b) => (b.id === S.you) - (a.id === S.you));
     setHTML($('#reveal-grid'), order.map((p) => buildHTML(p)).join(''));
+    fitAll('#reveal-grid .build-head h3', 15);
+    requestAnimationFrame(() => fitAll('#pregame .chips button span', 9));
+    if (!prev || prev.phase !== 'reveal') countUp($('#reveal-grid'));
   }
 
   // ---------- tournament ----------
@@ -413,7 +529,7 @@
   function cardHTML(id, cls, score) {
     const p = id && byId(id);
     if (!p) return `<div class="bcard empty ${cls}"><span class="who">${cls.includes('bye') ? 'BYE' : '?'}</span></div>`;
-    return `<div class="bcard ${cls}" style="--c:${p.color}" data-id="${p.id}"><span class="who">${esc(p.name)}</span><b>${score === undefined ? '' : score}</b></div>`;
+    return `<div class="bcard ${cls}" style="--c:${p.color}" data-id="${p.id}">${Art.seat(p.seat)}<span class="who">${esc(p.name)}</span><b>${score === undefined ? '' : score}</b></div>`;
   }
 
   function bracketHTML(t) {
@@ -424,7 +540,7 @@
         if (m.result) cls += id === m.result.winnerId ? ' won' : ' out';
         return cardHTML(id, cls, m.result ? (side ? m.result.scoreB : m.result.scoreA) : undefined);
       }).join('')}</div>`).join('')}</div></div>`).join('');
-    return `${cols}<div class="round"><h4>Champ</h4><div class="matches"><div class="match">${cardHTML(t.championId, 'won')}</div></div></div>`;
+    return `${cols}<div class="round"><h4>Champ</h4><div class="matches"><div class="match">${cardHTML(t.championId, 'won champ')}</div></div></div>`;
   }
 
   function renderTourney() {
@@ -437,8 +553,10 @@
       show('tourney');
       $('#round-title').textContent = `${champ.name} wins it all`;
       setHTML($('#bracket'), bracketHTML(t));
-      setHTML($('#champ-build'), buildHTML(champ, `🏆 ${champ.name}`));
-      setHTML($('#all-builds'), S.players.map((p) => `<button class="rival" data-id="${p.id}" style="--c:${p.color}"><span class="who">${esc(p.name)}</span></button>`).join(''));
+      setHTML($('#champ-build'), buildHTML(champ));
+      setHTML($('#all-builds'), S.players.map((p) => `<button class="rival" data-id="${p.id}" style="--c:${p.color}">${Art.seat(p.seat)}<span class="who">${esc(p.name)}</span></button>`).join(''));
+      fitAll('#bracket .who', 8);
+      fitAll('#champ-build .build-head h3', 15);
       return;
     }
     show('');
@@ -475,6 +593,12 @@
     if (bestRtt === Infinity) offset = state.now - Date.now();
     prev = S;
     S = state;
+    // Seat colours and icons come from the theme.
+    S.players.forEach((p) => {
+      p.seat = Math.max(0, Art.seatOf(p.color));
+      p.color = Art.colorOf(p.seat);
+    });
+
     window.__state = state; // handy for debugging; contains only what the server sent
     if (prev && prev.phase !== S.phase) window.scrollTo(0, 0);
     if (S.phase === 'lobby' || S.phase === 'auction') {
@@ -485,19 +609,25 @@
     else if (S.phase === 'reveal') renderReveal();
     else renderTourney();
     Party.render(S, prev);
-    if (modalId && byId(modalId)) setHTML($('#modal-body'), buildHTML(byId(modalId)));
+    if (modalId && byId(modalId)) paintModal(byId(modalId));
   });
 
-  Party.init({ socket, send, serverNow, esc, toast, setHTML, buildHTML, initials, state: () => S, rerender: () => renderAuction() });
+  Party.init({ socket, send, serverNow, esc, toast, setHTML, buildHTML, initials, marks, state: () => S, rerender: () => renderAuction() });
 
   // ---------- sound ----------
 
   const muteBtn = $('#mute');
   const paintMute = () => {
-    muteBtn.textContent = Sound.muted ? '🔇' : '🔊';
+    muteBtn.innerHTML = Art.ui(Sound.muted ? 'muted' : 'sound');
     muteBtn.setAttribute('aria-label', Sound.muted ? 'Turn sound on' : 'Mute sound');
   };
   muteBtn.addEventListener('click', () => { Sound.toggle(); paintMute(); });
   paintMute();
+  $('.heckle-open').innerHTML = Art.ui('horn');
+  $('#history-btn').innerHTML = Art.ui('list');
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('body.hud button');
+    if (b && !b.disabled && !b.classList.contains('bid')) Sound.play('press');
+  });
   ['pointerdown', 'keydown'].forEach((ev) => document.addEventListener(ev, () => Sound.unlock(), { passive: true }));
 })();

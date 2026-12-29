@@ -4,7 +4,7 @@
 window.Party = (() => {
   const $ = (s) => document.querySelector(s);
   const $$ = (s) => [...document.querySelectorAll(s)];
-  const HECKLES = ['OVERPAY!', 'ROBBERY!', 'AIRHORN 📢', 'crickets… 🦗', 'WASHED!', 'Take my money! 💸'];
+  const HECKLES = ['OVERPAY!', 'ROBBERY!', 'AIRHORN', 'crickets…', 'WASHED!', 'Take my money!'];
   const TAUNTS = [
     'Start the car.', 'You drafted THAT?', 'This one’s for the group chat.', 'Easy money.',
     'I’ve seen your bench.', 'Hope you saved your receipt.', 'Lights out.', 'Be gentle with me.',
@@ -18,6 +18,7 @@ window.Party = (() => {
 
   const team = (id) => S.players.find((p) => p.id === id);
   const mine = () => team(S.you);
+  const short = (p) => { const first = p.name.split(' ')[0]; return A.esc(first.slice(0, 7)); };
   const teamTag = (p) => `<b style="color:${p.color}">${A.esc(p.name)}</b>`;
 
   // ---------- modal sheets ----------
@@ -45,8 +46,9 @@ window.Party = (() => {
     const keys = S.settings.mode === 'party' ? Object.keys(LABELS) : ['mode'];
     A.setHTML($('#settings'), keys.map((key) => {
       const [label, options] = LABELS[key];
-      return `<label>${label}<select data-key="${key}" ${host ? '' : 'disabled'}>${Object.entries(options)
-        .map(([v, text]) => `<option value="${v}" ${String(S.settings[key]) === v ? 'selected' : ''}>${text}</option>`).join('')}</select></label>`;
+      return `<div class="setting"><span class="label">${label}</span><div class="seg">${Object.entries(options)
+        .sort((x, y) => (key === 'length' ? y[0] - x[0] : 0))
+        .map(([v, text]) => `<button type="button" class="btn ${String(S.settings[key]) === v ? 'on' : ''}" data-set="${key}" data-value="${v}" ${host ? '' : 'disabled'}>${text}</button>`).join('')}</div></div>`;
     }).join(''));
   }
 
@@ -56,12 +58,11 @@ window.Party = (() => {
     const saved = S.mine.persona || JSON.parse(localStorage.getItem('bbd-persona') || 'null') || { name: '', phrase: '', jingle: [0, 2, 4, 5] };
     $('#pn').value = saved.name;
     $('#pp').value = saved.phrase;
-    $('#notes').innerHTML = [0, 1, 2, 3].map((i) => `<select aria-label="Note ${i + 1}">${jingleNames
-      .map((n, v) => `<option value="${v}" ${(saved.jingle[i] ?? 0) === v ? 'selected' : ''}>${n}</option>`).join('')}</select>`).join('');
+    $('#notes').innerHTML = [0, 1, 2, 3].map((i) => `<button type="button" class="btn" data-note="${saved.jingle[i] ?? 0}" aria-label="Note ${i + 1}">${jingleNames[saved.jingle[i] ?? 0]}</button>`).join('');
     // send what this device remembered so it does not have to be typed again
     if (!S.mine.persona && (saved.name || saved.phrase)) A.send('persona', saved);
   }
-  const personaForm = () => ({ name: $('#pn').value, phrase: $('#pp').value, jingle: $$('#notes select').map((s) => Number(s.value)) });
+  const personaForm = () => ({ name: $('#pn').value, phrase: $('#pp').value, jingle: $$('#notes [data-note]').map((b) => Number(b.dataset.note)) });
 
   const HOWTO = [
     ['The auction', 'Everyone has money and builds one custom player. Real players come up one at a time. Outbid your friends, then choose which category they fill.'],
@@ -71,8 +72,8 @@ window.Party = (() => {
   function howTo(page = 0) {
     const [title, text] = HOWTO[page];
     sheet(`<h3>${title}</h3><p>${text}</p><p class="muted">${page + 1} of ${HOWTO.length}</p>
-      <button class="btn primary" data-howto="${page + 1}">${page + 1 < HOWTO.length ? 'Next' : 'Got it'}</button>
-      <button class="btn ghost" data-howto="${HOWTO.length}">Skip</button>`);
+      <button class="btn wood" data-howto="${page + 1}">${page + 1 < HOWTO.length ? 'Next' : 'Got it'}</button>
+      <button class="btn" data-howto="${HOWTO.length}">Skip</button>`);
     localStorage.setItem('bbd-howto', '1');
   }
 
@@ -89,9 +90,8 @@ window.Party = (() => {
     if (lot.seq !== chosenSeq) { chosen = null; chosenSeq = lot.seq; }
 
     $('#pause-btn').hidden = !S.host;
-    $('#pause-btn').textContent = S.paused ? '▶' : '⏸';
-    $('.bids').hidden = snake;
-    $('#pass-btn').parentElement.hidden = snake;
+    A.setHTML($('#pause-btn'), Art.ui(S.paused ? 'play' : 'pause'));
+    $('#actions').hidden = snake;
 
     const allin = $('#allin-btn');
     allin.textContent = money ? `All in $${money}` : 'All in';
@@ -103,18 +103,30 @@ window.Party = (() => {
     const stealing = lot.stage === 'steal';
     const canSteal = stealing && lot.stealers.includes(S.you) && !lot.declined.includes(S.you);
     $('#steal').hidden = !canSteal;
+    const done = !watching && isFull;
+    $('#done').hidden = !done;
+    $('.bids').hidden = snake || canSteal || done;
+    $('#allin-btn').hidden = done;
+    $('#scout-btn').hidden = done;
     if (canSteal) $('#steal-btn').textContent = `Steal for $${lot.bid + 3}`;
 
     // once you are out of the running for this one, call who gets him
     const out = !watching && lot.stage === 'bidding' && (lot.passed.includes(S.you) || (!high && (isFull || money <= lot.bid)));
-    $('#guess').hidden = !out;
+    // the guess button takes the Pass button's place
+    $('#guess-btn').hidden = !out;
+    $('#pass-btn').hidden = out;
     if (out) {
-      A.setHTML($('#guess'), `<span>Who gets them?</span>${S.players.filter((p) => p.id !== S.you).map((p) => `
-        <button type="button" data-guess="${p.id}" class="${S.mine.guess === p.id ? 'on' : ''}" style="--c:${p.color}">${A.esc(p.name)}</button>`).join('')}`);
+      const pick = S.mine.guess && team(S.mine.guess);
+      A.setHTML($('#guess-btn'), pick ? `${Art.seat(pick.seat)}${A.esc(pick.name.split(' ')[0].slice(0, 7))}?` : 'Guess who');
+    }
+    if ($('#guess-list') && (!out || Number($('#guess-list').dataset.seq) !== lot.seq)) closeSheet();
+    if (done) {
+      $('#pass-btn').hidden = true;
+      $('#notice').textContent = '';
     }
     const scouted = S.mine && S.mine.scout;
     $('#scouted').hidden = !scouted;
-    if (scouted) $('#scouted').textContent = `🔎 Scout report: ${S.categories[scouted.category]} is ${scouted.tier}`;
+    if (scouted) A.setHTML($('#scouted'), `${Art.ui('search')}Scout report: ${S.categories[scouted.category]} is ${scouted.tier}`);
 
     const war = lot.war && lot.stage === 'bidding' ? lot.war.map(team) : null;
     $('#war').hidden = !war;
@@ -129,7 +141,7 @@ window.Party = (() => {
     if (lot.board) {
       A.setHTML(board, `<h3>${high ? 'Your pick' : `${A.esc(team(lot.bidderId).name)} is picking`}</h3>${lot.board.map((p, i) => `
         <button type="button" data-choice="${i}" class="${chosen === i ? 'on' : ''}" ${high ? '' : 'disabled'}>
-          ${p.photo ? `<img src="${A.esc(p.photo.url)}" alt="" referrerpolicy="no-referrer">` : `<span>${A.initials(p.name)}</span>`}
+          <img src="${p.photo ? A.esc(p.photo.url) : Art.art(p)}" class="${p.photo ? 'photo' : ''}" alt="" referrerpolicy="no-referrer">
           <b>${A.esc(p.name)}</b><small>${p.pos} · ${p.era}</small></button>`).join('')}`);
     }
     if (lot.stage === 'steal' && prev && prev.lot && prev.lot.stage !== 'steal') Sound.play('tick');
@@ -155,14 +167,15 @@ window.Party = (() => {
     $$('.awards').forEach((el) => A.setHTML(el, html));
   }
 
-  const chips = (label, list, on, attr) => `<span>${label}</span>${list.map((p) => `
-    <button type="button" ${attr}="${p.id}" class="${on === p.id ? 'on' : ''}" style="--c:${p.color}">${A.esc(p.name)}</button>`).join('')}`;
-  const tauntSelect = () => `<label>Your pre-game taunt<select id="taunt">
-    <option value="">None</option>${TAUNTS.map((t, i) => `<option value="${i}" ${mine() && mine().taunt === t ? 'selected' : ''}>${t}</option>`).join('')}</select></label>`;
+  const chips = (label, list, on, attr, name = (p) => A.esc(p.name)) => `<span>${label}</span>${list.map((p) => `
+    <button type="button" ${attr}="${p.id}" class="${on === p.id ? 'on' : ''}" style="--c:${p.color}" aria-label="${A.esc(p.name)}">${Art.seat(p.seat)}<span>${name(p)}</span></button>`).join('')}`;
+  const tauntButton = () => `<button type="button" class="btn" id="taunt-btn">${mine() && mine().taunt ? `Taunt: ${A.esc(mine().taunt)}` : 'Pick your pre-game taunt'}</button>`;
+  const tauntSheet = () => sheet(`<h3>Your pre-game taunt</h3>${TAUNTS.map((t, i) => `
+    <button type="button" class="btn ${mine() && mine().taunt === t ? 'on' : ''}" data-taunt="${i}">${t}</button>`).join('')}`);
 
   function renderReveal() {
     $('#pregame').hidden = !S.mine;
-    if (S.mine) A.setHTML($('#pregame'), `<div class="chips">${chips('Who wins it all?', S.players, S.mine.champPick, 'data-champ')}</div>${tauntSelect()}`);
+    if (S.mine) A.setHTML($('#pregame'), `<div class="chips">${chips('Who wins it all?', S.players, S.mine.champPick, 'data-champ')}</div>${tauntButton()}`);
     renderAwards();
   }
 
@@ -177,19 +190,19 @@ window.Party = (() => {
     const open = t.stage !== 'beat' || elapsed < 2400;
     const deciding = t.stage === 'beat' && elapsed >= 4400; // clear the screen for the winning play
     let html = '';
-    if (t.stage === 'intro' && !S.mine.champPick) html += `<div class="chips">${chips('Champion?', S.players, S.mine.champPick, 'data-champ')}</div>`;
+    if (t.stage === 'intro' && !S.mine.champPick) html += `<div class="chips">${chips('Champion?', S.players, S.mine.champPick, 'data-champ', short)}</div>`;
     for (const g of deciding ? [] : games) {
       const match = t.rounds[g.r][g.m];
       const sides = [match.aId, match.bId].map(team);
       if (!sides[0] || !sides[1] || sides.some((p) => p.id === S.you)) continue;
       const pick = S.mine.picks[`${g.r}:${g.m}`];
       if (open) {
-        html += `<div class="chips">${chips('Winner?', sides, pick, `data-pick-${g.r}-${g.m}`)}</div>`;
+        html += `<div class="chips">${chips('Winner?', sides, pick, `data-pick-${g.r}-${g.m}`, short)}</div>`;
       } else if (t.stage === 'beat') {
-        html += `<div class="chips hype">${sides.map((p) => `<button type="button" data-hype="${p.id}" style="--c:${p.color}">🔥 ${A.esc(p.name)}</button>`).join('')}</div>`;
+        html += `<div class="chips hype">${sides.map((p) => `<button type="button" data-hype="${p.id}" style="--c:${p.color}">${Art.cat(8)}${short(p)}</button>`).join('')}</div>`;
       }
     }
-    html += '<button type="button" class="tool heckle-open" aria-label="Heckle">📣</button>';
+    html += `<button type="button" class="tool heckle-open" aria-label="Heckle">${Art.ui('horn')}</button>`;
     A.setHTML(box, html);
     // swap predictions for cheer buttons, then put them away
     if (t.stage === 'beat' && !deciding) tickTimer = setTimeout(renderStands, (open ? 2500 : 4450) - elapsed);
@@ -203,21 +216,21 @@ window.Party = (() => {
     const canvas = Object.assign(document.createElement('canvas'), { width: W, height: H });
     const g = canvas.getContext('2d');
     const bg = g.createLinearGradient(0, 0, 0, H);
-    bg.addColorStop(0, '#05060d');
-    bg.addColorStop(0.45, '#1b1440');
-    bg.addColorStop(1, '#05060d');
+    bg.addColorStop(0, '#04060d');
+    bg.addColorStop(0.45, '#17245a');
+    bg.addColorStop(1, '#04060d');
     g.fillStyle = bg;
     g.fillRect(0, 0, W, H);
     FX.glow(g, champ.color, W / 2, 560, 520, 0.6);
     FX.silhouette(g, FX.POSES.catch, W / 2, 830, 520, champ.color);
     const write = (text, y, size, color, max = W - 80) => {
-      g.font = `italic 900 ${size}px "Arial Narrow", system-ui, sans-serif`;
+      g.font = `italic 900 ${size}px "Barlow Condensed", "Arial Narrow", sans-serif`;
       g.fillStyle = color;
       g.textAlign = 'center';
       g.fillText(text, W / 2, y, max);
     };
     const persona = champ.persona || {};
-    write('DRAFT NIGHT CHAMPION', 80, 56, '#ffc93c');
+    write('DRAFT NIGHT CHAMPION', 80, 56, '#ffcc3d');
     write((persona.name || champ.name).toUpperCase(), 940, 104, '#fff');
     write(persona.name ? `drafted by ${champ.name}` : '', 990, 36, '#aab2d0');
     write(persona.phrase ? `“${persona.phrase}”` : '', 1040, 40, champ.color);
@@ -228,14 +241,14 @@ window.Party = (() => {
       g.fillStyle = 'rgba(255,255,255,.08)';
       g.fillRect(x, y, 480, 66);
       g.textAlign = 'left';
-      g.fillStyle = p.rating >= 90 ? '#ffc93c' : p.rating >= 75 ? '#38d97a' : '#fff';
-      g.font = 'italic 900 44px "Arial Narrow", system-ui, sans-serif';
+      g.fillStyle = p.rating >= 90 ? '#ffcc3d' : p.rating >= 75 ? '#ffa446' : '#fff';
+      g.font = 'italic 900 44px "Barlow Condensed", "Arial Narrow", sans-serif';
       g.fillText(String(p.rating), x + 14, y + 48);
       g.fillStyle = '#aab2d0';
-      g.font = '700 20px system-ui, sans-serif';
+      g.font = '700 20px Barlow, system-ui, sans-serif';
       g.fillText(`${p.cat.toUpperCase()} · $${p.price}`, x + 92, y + 27);
       g.fillStyle = '#fff';
-      g.font = '800 27px system-ui, sans-serif';
+      g.font = '800 27px Barlow, system-ui, sans-serif';
       g.fillText(p.name, x + 92, y + 56, 374);
     });
     const beaten = S.tourney.rounds.flat().filter((m) => m.result && m.result.winnerId === champ.id).map((m) => {
@@ -305,6 +318,21 @@ window.Party = (() => {
       if (Number(page.dataset.howto) < HOWTO.length) howTo(Number(page.dataset.howto));
       else closeSheet();
     }
+    const set = hit('[data-set]');
+    if (set) A.send('settings', { [set.dataset.set]: set.dataset.set === 'length' ? Number(set.dataset.value) : set.dataset.value });
+    const note = hit('[data-note]');
+    if (note) {
+      const next = (Number(note.dataset.note) + 1) % jingleNames.length;
+      note.dataset.note = next;
+      note.textContent = jingleNames[next];
+      Sound.jingle([next]);
+    }
+    const taunt = hit('[data-taunt]');
+    if (taunt) {
+      A.send('taunt', { i: Number(taunt.dataset.taunt) });
+      closeSheet();
+    }
+    if (hit('#taunt-btn')) tauntSheet();
     if (hit('#persona-save')) {
       const data = personaForm();
       localStorage.setItem('bbd-persona', JSON.stringify(data));
@@ -317,7 +345,7 @@ window.Party = (() => {
     if (hit('#resume-btn')) A.send('pause', { on: false });
     if (hit('#allin-btn')) {
       sheet(`<h3>Are you sure?</h3><p>All <b>$${mine().money}</b> on <b>${A.esc(S.lot.player.name)}</b>. The clock is still running.</p>
-        <button class="btn allin" data-allin="${S.lot.seq}">Yes, all in</button><button class="btn ghost" data-close>Cancel</button>`);
+        <button class="btn allin" data-allin="${S.lot.seq}">Yes, all in</button><button class="btn" data-close>Cancel</button>`);
     }
     const allin = hit('[data-allin]');
     if (allin) {
@@ -327,18 +355,25 @@ window.Party = (() => {
     if (hit('[data-close]')) closeSheet();
     if (hit('#scout-btn')) {
       const me = mine();
-      sheet(`<h3>Scout which category?</h3><p class="muted">Costs $3, once a game. Only you see the answer.</p>${S.cats.filter((i) => !me.slots[i])
-        .map((i) => `<button class="btn ghost" data-scout="${i}" data-seq="${S.lot.seq}">${S.categories[i]}</button>`).join('')}`);
+      sheet(`<h3>Scout which category?</h3><p class="muted">Costs $3, once a game. Only you see the answer.</p><div class="scout-list">${S.cats.filter((i) => !me.slots[i])
+        .map((i) => `<button class="btn" data-scout="${i}" data-seq="${S.lot.seq}">${Art.cat(i)}${S.categories[i]}</button>`).join('')}</div>`);
     }
     const scout = hit('[data-scout]');
     if (scout) {
       A.send('scout', { seq: Number(scout.dataset.seq), category: Number(scout.dataset.scout) });
       closeSheet();
     }
+    if (hit('#guess-btn')) {
+      sheet(`<h3>Who gets them?</h3><div class="scout-list" id="guess-list" data-seq="${S.lot.seq}">${S.players.filter((p) => p.id !== S.you).map((p) => `
+        <button type="button" class="btn ${S.mine.guess === p.id ? 'on' : ''}" data-guess="${p.id}" style="color:${p.color}">${Art.seat(p.seat)}${A.esc(p.name)}</button>`).join('')}</div>`);
+    }
     if (hit('#steal-btn')) A.send('steal', { seq: S.lot.seq });
     if (hit('#keep-btn')) A.send('keep', { seq: S.lot.seq });
     const guess = hit('[data-guess]');
-    if (guess) A.send('predict', { seq: S.lot.seq, id: guess.dataset.guess });
+    if (guess) {
+      A.send('predict', { seq: S.lot.seq, id: guess.dataset.guess });
+      closeSheet();
+    }
     const champ = hit('[data-champ]');
     if (champ) A.send('predict', { champion: true, id: champ.dataset.champ });
     const choice = hit('[data-choice]');
@@ -346,7 +381,6 @@ window.Party = (() => {
       chosen = Number(choice.dataset.choice);
       A.rerender();
       renderAuction(S);
-      $('#my-slots').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     }
     const button = e.target.closest('#stands button');
     if (button) {
@@ -367,11 +401,6 @@ window.Party = (() => {
       A = app;
       A.socket.on('fx', onFx);
       document.addEventListener('click', onClick);
-      document.addEventListener('change', (e) => {
-        const set = e.target.closest('#settings select');
-        if (set) A.send('settings', { [set.dataset.key]: set.dataset.key === 'length' ? Number(set.value) : set.value });
-        if (e.target.id === 'taunt' && e.target.value !== '') A.send('taunt', { i: Number(e.target.value) });
-      });
     },
     render(state, prev) {
       S = state;

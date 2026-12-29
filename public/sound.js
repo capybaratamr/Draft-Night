@@ -67,6 +67,8 @@ window.Sound = (() => {
   const effects = {
     bid: () => { tone(520, 0.09, { type: 'square', peak: 0.18 }); tone(780, 0.11, { type: 'square', peak: 0.16, delay: 0.06 }); },
     tick: () => tone(1100, 0.07, { peak: 0.3 }),
+    press: () => { noise(0.04, { freq: 1800, peak: 0.22 }); tone(240, 0.05, { type: 'square', peak: 0.08 }); },
+    stamp: () => { tone(95, 0.35, { type: 'sine', slide: 35, peak: 0.9 }); noise(0.12, { type: 'lowpass', freq: 900, peak: 0.8 }); },
     whoosh: () => noise(0.45, { freq: 250, slide: 3500, peak: 0.6, q: 1.4, attack: 0.2 }),
     sold: () => { tone(190, 0.18, { type: 'square', peak: 0.4 }); noise(0.1, { freq: 900, peak: 0.5 }); tone(190, 0.22, { type: 'square', peak: 0.4, delay: 0.16 }); },
     pick: () => { tone(660, 0.1); tone(990, 0.18, { delay: 0.08 }); },

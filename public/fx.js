@@ -628,7 +628,7 @@ window.FX = (() => {
   }
 
   // Heavy broadcast lettering, shrunk to fit maxWidth.
-  const FONT = "'Avenir Next Condensed', 'Roboto Condensed', 'Bahnschrift', Impact, sans-serif-condensed, sans-serif";
+  const FONT = "'Barlow Condensed', 'Roboto Condensed', 'Arial Narrow', sans-serif";
   function text(g, str, x, y, size, { color = '#fff', max = 1e4, scale = 1, alpha = 1, align = 'center', glowColor = null, italic = true } = {}) {
     if (alpha <= 0) return;
     g.save();

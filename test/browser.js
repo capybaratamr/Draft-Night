@@ -55,6 +55,8 @@ const sleep = (n) => new Promise((r) => setTimeout(r, n));
     const w = await open(i, `${url}/?room=${code}`);
     windows.push(w);
     await w.page.fill('#name', names[i - 1]);
+    if (await w.page.isHidden('#code')) await w.page.click('#join-btn'); // opens the code box
+    await w.page.fill('#code', code);
     await w.page.click('#join-btn');
   }
   await until(async () => (await state(windows[0])).players.length === players, 'everyone to join');
@@ -180,7 +182,7 @@ const sleep = (n) => new Promise((r) => setTimeout(r, n));
   await shot(watcher, '10-results');
   assert.strictEqual(await watcher.page.locator('#show-cards .vcard').count(), 12);
   await watcher.page.click('#view-btn');
-  assert.strictEqual(await watcher.page.locator('#champ-build tr').count(), 12);
+  assert.strictEqual(await watcher.page.locator('#champ-build .locker-tile').count(), 12);
   await watcher.page.click('#back-btn');
   console.log('ok - reveal, bracket, finale and results match on every window');
 

@@ -52,6 +52,10 @@ Guess winners, cheer for a side from the stands (it only changes how big their a
 
 Rivalries, titles, crowns and plungers last while the room is open.
 
+## The look
+
+`public/theme.css` holds every colour, font and button style ("Primetime at midnight"). `public/icons.js` has the category and player icons and the arena dust. `public/auction.css` lays out the live auction and `public/style.css` everything else. Fonts load from Google Fonts. The pose silhouettes in `public/art/` (shown when there is no photo) are rendered by `tools/silhouettes.py`.
+
 ## The figures
 
 The tournament fighters, trophy and ball are modeled and rendered in Blender by `tools/blender_models.py` (`tools/models.blend` holds the scene). The renders are in `public/models/`.
