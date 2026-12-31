@@ -131,8 +131,6 @@ function createServer() {
     on('persona', inRoom((room, id, d) => room.persona(id, d)));
     on('pause', inRoom((room, id, d) => room.pause(id, !!d.on)));
     on('scout', inRoom((room, id, d) => room.scout(id, d.seq, d.category)));
-    on('steal', inRoom((room, id, d) => room.steal(id, d.seq)));
-    on('keep', inRoom((room, id, d) => room.keep(id, d.seq)));
     on('snake', inRoom((room, id, d) => room.snakePick(id, d.seq, d.choice, d.category)));
     on('heckle', inRoom((room, id, d) => room.heckle(id, d.i)));
     on('taunt', inRoom((room, id, d) => room.taunt(id, d.i)));

@@ -34,7 +34,6 @@ That link is your game. Open it, tap **Create a new room**, then **Share invite 
 **During the draft**
 
 - **All in** bets everything (it asks "Are you sure?" first).
-- **Steal**: once per game, take a player who was just sold by paying the price plus $3. The buyer gets that money.
 - **Scout**: once per game, pay $3 to privately see the current player's tier in one category.
 - **Mystery players** turn up now and then: you bid knowing only position and era.
 - **Chemistry**: several players from the same era or position give your build a small boost.

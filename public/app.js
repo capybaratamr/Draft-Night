@@ -114,6 +114,10 @@
     } else if (S) goHome();
   });
   socket.on('disconnect', () => { $('#offline').hidden = false; });
+  // Phones drop the connection in the background: reconnect the moment the game is back on screen.
+  const wake = () => { if (!document.hidden && !socket.connected) socket.disconnect().connect(); };
+  document.addEventListener('visibilitychange', wake);
+  window.addEventListener('online', wake);
   socket.on('kicked', (msg) => { sessionStorage.removeItem('bbd'); goHome(msg); });
   setInterval(syncClock, 15000);
 
@@ -320,18 +324,17 @@
 
     const who = holder ? (mineHigh ? 'You' : holder.name) : '';
     // a verdict on the price; it never looks at hidden ratings
-    const verdict = lot.stolenFrom ? 'HIGHWAY ROBBERY' : lot.free ? 'FREEBIE' : !holder || lot.stage === 'solo' ? ''
-      : holder.money === 0 ? 'NOTHING LEFT' : lot.bid >= 15 ? 'WALLET DAMAGE' : lot.bid >= 8 ? 'BIG SPENDER' : lot.bid <= 1 ? 'STEAL' : '';
+    const verdict = lot.free ? 'FREEBIE' : !holder || lot.stage === 'solo' ? ''
+      : holder.money === 0 ? 'NOTHING LEFT' : lot.bid >= 15 ? 'WALLET DAMAGE' : lot.bid >= 8 ? 'BIG SPENDER' : lot.bid <= 1 ? 'BARGAIN' : '';
     const stamp = {
       bidding: '',
       snake: '',
-      steal: 'unless someone steals',
       solo: `${who} ${mineHigh ? 'get' : 'gets'} this player for $1`,
       assign: `${verdict ? `${verdict}! ` : ''}${mineHigh ? (lot.free ? 'Pick a spot' : 'To you!') : `${who} is choosing…`}`,
       sold: lot.category === null ? '' : `${lot.free || S.settings.draft === 'snake' ? '' : verdict ? `${verdict} · ` : ''}${who}: ${S.categories[lot.category]}${lot.auto ? ' (time ran out)' : ''}`,
       unsold: 'Back of the line',
     }[lot.stage];
-    const headline = { steal: 'Sold', solo: lot.free ? 'Free' : 'Sold', assign: lot.free ? 'Free' : 'Sold', unsold: 'No bids' }[lot.stage] || '';
+    const headline = { solo: lot.free ? 'Free' : 'Sold', assign: lot.free ? 'Free' : 'Sold', unsold: 'No bids' }[lot.stage] || '';
     const stampEl = $('#stamp');
     setHTML(stampEl, stamp ? `<b>${headline}</b><span>${esc(stamp)}</span>` : '');
     // the big stamp lands once and clears off; the strip at the top of the card stays
@@ -418,7 +421,7 @@
     if (S.phase === 'auction' && S.lot && !S.paused) {
       const lot = S.lot;
       const left = Math.max(0, lot.deadline - serverNow());
-      const timed = ['bidding', 'assign', 'steal', 'snake'].includes(lot.stage);
+      const timed = ['bidding', 'assign', 'snake'].includes(lot.stage);
       Party.countdown(lot, left);
       const sec = Math.ceil(left / 1000);
       $('#clock-bar').style.transform = `scaleX(${timed ? Math.min(1, left / lot.duration) : 0})`;

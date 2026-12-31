@@ -121,7 +121,7 @@ function shared(state) {
   return rest;
 }
 
-// A plays one steal, one scout and a pause; the rest of the party actions are checked too.
+// A pause and a scout; the rest of the party actions are checked too.
 async function partyMoves() {
   const { clients } = await lobby(3);
   const [a, b, c] = clients;
@@ -147,26 +147,21 @@ async function partyMoves() {
   assert((await c.send('predict', { seq, id: b.state.you })).error);
   await c.send('pass', { seq });
   assert((await c.send('predict', { seq, id: b.state.you })).ok);
-  // b buys for 4, a steals for 7
+  // b buys for 4, and the player is theirs to place straight away
   assert((await b.send('bid', { seq, amount: 4 })).ok);
   await a.send('pass', { seq });
   await c.send('pass', { seq });
-  await waitFor(() => a.state.lot.stage === 'steal', 3000, 'steal window');
-  assert((await b.send('steal', { seq })).error);
-  assert((await a.send('steal', { seq })).ok);
-  await waitFor(() => b.state.lot.stage === 'assign', 2000, 'stolen');
+  await waitFor(() => b.state.lot.stage === 'assign', 3000, 'sold');
   const money = (x) => b.state.players.find((p) => p.id === x.state.you).money;
-  assert.strictEqual(money(a), 28);
-  assert.strictEqual(money(b), 38);
-  assert((await b.send('assign', { seq, category: cat })).error);
-  assert((await a.send('assign', { seq, category: cat })).ok);
+  assert.strictEqual(money(b), 31);
+  assert((await a.send('assign', { seq, category: cat })).error);
+  assert((await b.send('assign', { seq, category: cat })).ok);
   await waitFor(() => c.state.history.length === 1, 2000, 'history');
-  assert(c.state.history[0].stolen);
-  assert.strictEqual(c.state.mine.clout, 0); // guessed b, a got him
+  assert.strictEqual(c.state.mine.clout, 1); // guessed b, b got them
   assert((await b.send('heckle', { i: 0 })).ok);
   assert((await b.send('heckle', { i: 0 })).error, 'heckles are throttled');
   clients.forEach((x) => x.socket.disconnect());
-  console.log('ok - pause, scout, steal, guess, history, heckle');
+  console.log('ok - pause, scout, guess, history, heckle');
 }
 
 // Party mode: 2v2 short draft, snake draft, and a TV screen.

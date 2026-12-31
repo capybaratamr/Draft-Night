@@ -5,7 +5,7 @@ const { PLAYERS, CATEGORIES } = require('./players');
 const PHOTOS = require('./photos.json'); // links to freely licensed Wikimedia photos, see tools/find-photos.js
 const { buildTournament, shuffle, power, ratingOf } = require('./tournament');
 const party = require('./party');
-const { RULES, SPEEDS, DEFAULTS, CHOICES, HECKLES, TAUNTS, STEAL_FEE, SCOUT_COST, chemistry, clean } = party;
+const { RULES, SPEEDS, DEFAULTS, CHOICES, HECKLES, TAUNTS, SCOUT_COST, chemistry, clean } = party;
 
 // TIME_SCALE < 1 speeds everything up for automated tests. Leave it unset in production.
 const SCALE = Number(process.env.TIME_SCALE) > 0 ? Number(process.env.TIME_SCALE) : 1;
@@ -16,7 +16,6 @@ const T = {
   assign: ms(SPEEDS.normal.assign),
   turn: ms(SPEEDS.normal.turn),
   freePick: ms(45000), // broke players choosing where their free leftovers go
-  steal: ms(3500),
   predict: ms(2500), // how long into a matchup predictions stay open
   sold: ms(1800),
   unsold: ms(1500),
@@ -80,7 +79,21 @@ class Room {
   }
 
   join(socket, rawName) {
-    if (this.phase !== 'lobby') return { error: 'That game has already started.' };
+    // Someone who dropped out takes their seat back by joining with the same name,
+    // even from another browser or device.
+    const wanted = String(rawName || '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 14).toLowerCase();
+    const seat = this.players.find((p) => p.name.toLowerCase() === wanted);
+    if (seat && !seat.connected) {
+      seat.token = crypto.randomBytes(16).toString('hex'); // the old device gives the seat up
+      this.attach(socket, seat);
+      this.broadcast();
+      return { ok: true, code: this.code, token: seat.token, id: seat.id };
+    }
+    if (this.phase !== 'lobby') {
+      return { error: seat
+        ? `${seat.name} is still connected. If that is you, wait a few seconds and try again.`
+        : 'That game has already started. If you were in it, type the same name you used.' };
+    }
     if (this.players.length >= MAX_PLAYERS) return { error: 'That room is full (8 players).' };
     const color = COLORS.find((c) => !this.players.some((p) => p.color === c));
     const player = this.member(crypto.randomBytes(5).toString('hex'), this.uniqueName(rawName), color);
@@ -107,7 +120,7 @@ class Room {
   resetBuild(p) {
     Object.assign(p, {
       money: this.startMoney(), slots: Array(12).fill(null), teamOf: null, teamName: null,
-      scoutUsed: false, scout: null, stealUsed: false, passes: 0, brokeAt: 0, taunt: null,
+      scoutUsed: false, scout: null, passes: 0, brokeAt: 0, taunt: null,
       clout: 0, champPick: null, picks: new Map(), heckles: 0,
     });
   }
@@ -339,13 +352,11 @@ class Room {
       bid: 0,
       bidderId: null,
       passed: new Set(),
-      declined: new Set(),
       category: null,
       auto: false,
       free: false,
       mystery: false,
       allIn: false,
-      stolenFrom: null,
       raises: [],
       war: null,
       guesses: new Map(), // member id -> who they think will get this player
@@ -460,39 +471,7 @@ class Room {
       return;
     }
     winner.money -= lot.bid;
-    if (this.stealers().length) return this.stage('steal', T.steal, () => this.toAssign());
     this.toAssign();
-  }
-
-  // Who could use their steal card on the player just sold.
-  stealers() {
-    const lot = this.lot;
-    return this.teams().filter((p) => p.id !== lot.bidderId && !p.stealUsed
-      && this.empties(p) > 0 && p.money >= lot.bid + STEAL_FEE);
-  }
-
-  steal(playerId, seq) {
-    const { p, lot, error } = this.acting(playerId, seq, 'steal');
-    if (error) return { error };
-    if (!this.stealers().includes(p)) return { error: 'You cannot steal this one.' };
-    const victim = this.get(lot.bidderId);
-    lot.bid += STEAL_FEE;
-    p.money -= lot.bid;
-    p.stealUsed = true;
-    victim.money += lot.bid; // their price back, plus the fee
-    lot.stolenFrom = victim.id;
-    lot.bidderId = p.id;
-    this.toAssign();
-    return { ok: true };
-  }
-
-  keep(playerId, seq) {
-    const { p, lot, error } = this.acting(playerId, seq, 'steal');
-    if (error) return { error };
-    lot.declined.add(p.id);
-    if (this.stealers().every((s) => lot.declined.has(s.id))) this.toAssign();
-    else this.broadcast();
-    return { ok: true };
   }
 
   toAssign() {
@@ -524,14 +503,14 @@ class Room {
       const m = this.get(memberId);
       if (m && guess === p.id) m.clout++;
     }
-    this.log(p, category, lot.bid, lot.stolenFrom);
+    this.log(p, category, lot.bid);
     lot.category = category;
     lot.auto = auto;
     this.sold();
   }
 
-  log(team, category, price, stolenFrom) {
-    this.history.push({ n: this.history.length + 1, name: PLAYERS[this.lot.pid].name, team: team.id, price, category, stolen: !!stolenFrom });
+  log(team, category, price) {
+    this.history.push({ n: this.history.length + 1, name: PLAYERS[this.lot.pid].name, team: team.id, price, category });
   }
 
   sold() {
@@ -642,8 +621,6 @@ class Room {
         soon(900 + Math.random() * 2200, () => this.botBid(bot, lot.seq));
       } else if (lot.stage === 'assign' && lot.bidderId === bot.id) {
         soon(1500, () => this.botAssign(bot, lot.seq));
-      } else if (lot.stage === 'steal' && !lot.declined.has(bot.id) && this.stealers().includes(bot)) {
-        soon(600, () => this.keep(bot.id, lot.seq));
       } else if (lot.stage === 'snake' && lot.bidderId === bot.id) {
         soon(1500, () => { if (this.lot === lot && lot.stage === 'snake') this.autoPick(); });
       }
@@ -854,7 +831,7 @@ class Room {
     const over = paid.slice().sort((a, b) => (b.price - (b.rating - 55) / 5) - (a.price - (a.rating - 55) / 5))[0];
     if (over) add('Biggest Overpay', this.teamName(over.team), `$${over.price} for ${over.name} (${over.rating})`);
     const steal = paid.slice().sort((a, b) => b.rating / (b.price + 1) - a.rating / (a.price + 1))[0];
-    if (steal) add('Best Steal', this.teamName(steal.team), `${steal.name} (${steal.rating}) for $${steal.price}`);
+    if (steal) add('Best Bargain', this.teamName(steal.team), `${steal.name} (${steal.rating}) for $${steal.price}`);
     const passer = teams.slice().sort((a, b) => b.passes - a.passes)[0];
     if (passer.passes) add('Pass Master', this.teamName(passer), `${passer.passes} passes`);
     const broke = teams.filter((p) => p.brokeAt).sort((a, b) => a.brokeAt - b.brokeAt)[0];
@@ -1014,14 +991,11 @@ class Room {
       bid: lot.bid,
       bidderId: lot.bidderId,
       passed: [...lot.passed],
-      declined: [...lot.declined],
-      stealers: lot.stage === 'steal' ? this.stealers().map((p) => p.id) : [],
       category: lot.category,
       auto: lot.auto,
       free: lot.free,
       allIn: lot.allIn,
       war: lot.war,
-      stolenFrom: lot.stolenFrom,
       deadline: lot.deadline,
       duration: lot.duration,
       board: lot.stage === 'snake' ? this.board.map((pid) => ({ ...this.card(pid), photo: PHOTOS[PLAYERS[pid].name] || null })) : null,
@@ -1121,7 +1095,6 @@ class Room {
         mine: {
           scoutUsed: team.scoutUsed,
           scout: team.scout && this.lot && team.scout.seq === this.lot.seq ? team.scout : null,
-          stealUsed: team.stealUsed,
           clout: this.clout(p),
           guess: this.lot ? this.lot.guesses.get(p.id) || null : null,
           champPick: p.champPick,

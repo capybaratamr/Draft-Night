@@ -1,5 +1,5 @@
 'use strict';
-// The extras: settings, persona, steals and scouting, heckles, predictions, hype,
+// The extras: settings, persona, scouting, heckles, predictions, hype,
 // taunts, awards, history, pause and the champion card. app.js calls render().
 window.Party = (() => {
   const $ = (s) => document.querySelector(s);
@@ -67,7 +67,7 @@ window.Party = (() => {
   const HOWTO = [
     ['The auction', 'Everyone has money and builds one custom player. Real players come up one at a time. Outbid your friends, then choose which category they fill.'],
     ['Hidden ratings', 'Only the category you choose counts, and ratings stay secret until the draft ends. Spend it all if you like: broke players pick free leftovers at the end.'],
-    ['The tournament', 'Custom players fight it out in a bracket. While you wait: guess winners, cheer from the stands and heckle. Tricks to try: All in, one steal and one scout per game.'],
+    ['The tournament', 'Custom players fight it out in a bracket. While you wait: guess winners, cheer from the stands and heckle. Tricks to try: All in, and one scout per game.'],
   ];
   function howTo(page = 0) {
     const [title, text] = HOWTO[page];
@@ -100,15 +100,11 @@ window.Party = (() => {
     scout.textContent = S.mine && S.mine.scoutUsed ? 'Scouted' : 'Scout $3';
     scout.disabled = !bidding || !S.mine || S.mine.scoutUsed || isFull || money - (high ? lot.bid : 0) < 3;
 
-    const stealing = lot.stage === 'steal';
-    const canSteal = stealing && lot.stealers.includes(S.you) && !lot.declined.includes(S.you);
-    $('#steal').hidden = !canSteal;
     const done = !watching && isFull;
     $('#done').hidden = !done;
-    $('.bids').hidden = snake || canSteal || done;
+    $('.bids').hidden = snake || done;
     $('#allin-btn').hidden = done;
     $('#scout-btn').hidden = done;
-    if (canSteal) $('#steal-btn').textContent = `Steal for $${lot.bid + 3}`;
 
     // once you are out of the running for this one, call who gets him
     const out = !watching && lot.stage === 'bidding' && (lot.passed.includes(S.you) || (!high && (isFull || money <= lot.bid)));
@@ -144,7 +140,6 @@ window.Party = (() => {
           <img src="${p.photo ? A.esc(p.photo.url) : Art.art(p)}" class="${p.photo ? 'photo' : ''}" alt="" referrerpolicy="no-referrer">
           <b>${A.esc(p.name)}</b><small>${p.pos} · ${p.era}</small></button>`).join('')}`);
     }
-    if (lot.stage === 'steal' && prev && prev.lot && prev.lot.stage !== 'steal') Sound.play('tick');
   }
 
   // Called every frame while the auction clock runs.
@@ -290,7 +285,7 @@ window.Party = (() => {
     sheet(`<h3>Pick history</h3>${S.history.length ? `<ol class="history">${[...S.history].reverse().map((h) => {
       const p = team(h.team);
       return `<li><span>${h.n}</span> <b>${A.esc(h.name)}</b> to ${p ? teamTag(p) : '?'}${h.price ? ` for $${h.price}` : ''}
-        <small>${S.categories[h.category]}${h.stolen ? ' · stolen' : ''}</small></li>`;
+        <small>${S.categories[h.category]}</small></li>`;
     }).join('')}</ol>` : '<p class="muted">Nobody has been bought yet.</p>'}`);
   }
 
@@ -367,8 +362,6 @@ window.Party = (() => {
       sheet(`<h3>Who gets them?</h3><div class="scout-list" id="guess-list" data-seq="${S.lot.seq}">${S.players.filter((p) => p.id !== S.you).map((p) => `
         <button type="button" class="btn ${S.mine.guess === p.id ? 'on' : ''}" data-guess="${p.id}" style="color:${p.color}">${Art.seat(p.seat)}${A.esc(p.name)}</button>`).join('')}</div>`);
     }
-    if (hit('#steal-btn')) A.send('steal', { seq: S.lot.seq });
-    if (hit('#keep-btn')) A.send('keep', { seq: S.lot.seq });
     const guess = hit('[data-guess]');
     if (guess) {
       A.send('predict', { seq: S.lot.seq, id: guess.dataset.guess });

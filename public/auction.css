@@ -130,7 +130,6 @@ body.hud .bid { min-height: 60px; }
 .bid small { display: block; font: 800 12px var(--display); min-height: 13px; }
 #auction .row { display: flex; gap: 6px; margin: 0; }
 body.hud #auction .row .btn { flex: 1; min-width: 0; margin: 0; padding: 0 4px; white-space: nowrap; }
-body.hud #auction #steal .btn { min-height: 60px; font-size: 22px; }
 body.hud #modal .scout-list .btn.on { box-shadow: inset 0 0 0 3px currentColor; }
 
 /* ---------- money and the locker ---------- */
@@ -221,7 +220,6 @@ body.hud .bubble small { color: var(--c); }
   #stamp span { font-size: 12px; }
   #slam { top: 22%; font-size: 52px; }
   #going { top: 34%; font-size: 30px; }
-  body.hud #auction #steal .btn { min-height: 50px; }
 }
 @media (max-height: 600px) and (max-width: 899px) {
   #p-name { font-size: 23px; }

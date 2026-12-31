@@ -44,7 +44,6 @@ const TAUNTS = [
 const NOTES = 6; // notes a walk-up jingle can use
 
 const MYSTERY_CHANCE = 0.1;
-const STEAL_FEE = 3;
 const SCOUT_COST = 3;
 const tierOf = (rating) => (rating >= 90 ? 'Elite' : rating >= 80 ? 'Great' : rating >= 65 ? 'Solid' : 'Weak');
 
@@ -71,5 +70,5 @@ function chemistry(slots, cats = ALL_CATS) {
 
 module.exports = {
   ALL_CATS, SHORT_CATS, RULES, SPEEDS, DEFAULTS, CHOICES, HECKLES, TAUNTS, NOTES,
-  MYSTERY_CHANCE, STEAL_FEE, SCOUT_COST, tierOf, clean, chemistry,
+  MYSTERY_CHANCE, SCOUT_COST, tierOf, clean, chemistry,
 };
