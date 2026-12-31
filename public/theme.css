@@ -1,17 +1,20 @@
-/* "Primetime at midnight" — every colour, font and button style lives in this file. */
+/* "Primetime at midnight": every colour, font, button and motion setting lives in this file.
+   Shape carries meaning: slanted keys can be pressed, flat boards are information. */
 :root {
   /* base */
-  --ink: #04060d;
-  --navy: #0a1130;
-  --steel-1: #2a3354;
-  --steel-2: #161d38;
-  --steel-3: #0c1124;
-  --edge: #46527d;
-  --white: #f3f6ff;
-  --dim: #a7b2d6;
+  --ink: #05070d;
+  --navy: #0b1128;
+  --board: #0c1222;
+  --board-2: #141c33;
+  --key: #26315a;
+  --key-edge: #131a33;
+  --line: #ffffff1f;
+  --white: #f5f3ee;
+  --dim: #a9b1cc;
   /* light */
   --wood: #ffa446;
-  --wood-deep: #b35a14;
+  --wood-deep: #a9560f;
+  --on-light: #150b02;
   /* gold is ONLY for money, winning and the champion */
   --money: #ffcc3d;
   --alarm: #ff3347;
@@ -27,57 +30,67 @@
   /* type */
   --display: 'Barlow Condensed', 'Roboto Condensed', 'Arial Narrow', sans-serif;
   --body: 'Barlow', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  /* motion: snappy = presses, smooth = things arriving, bouncy = wins only */
+  --snappy: .15s cubic-bezier(.2, .9, .3, 1);
+  --smooth: .28s cubic-bezier(.22, 1, .36, 1);
+  --bouncy: .42s cubic-bezier(.3, 1.6, .5, 1);
   /* shapes */
+  --slant: 9px;
+  --keyshape: polygon(var(--slant) 0, 100% 0, calc(100% - var(--slant)) 100%, 0 100%);
+  /* used by the champion's cards in the tournament show */
   --cut: 12px;
   --angled: polygon(var(--cut) 0, 100% 0, 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, 0 100%, 0 var(--cut));
-  --brushed: repeating-linear-gradient(100deg, #ffffff09 0 1px, transparent 1px 3px), linear-gradient(180deg, var(--steel-1), var(--steel-2) 55%, var(--steel-3));
+  --steel-2: #161d38;
+  --steel-3: #0c1124;
 }
 
 .ico { width: 1em; height: 1em; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; vertical-align: -.12em; }
 .ico.solid { fill: currentColor; stroke: none; }
 
-/* ---------- arena backdrop ---------- */
-#arena { position: fixed; inset: 0; z-index: -1; overflow: hidden; background: radial-gradient(130% 80% at 50% 12%, #17245a 0%, var(--navy) 38%, var(--ink) 76%); display: none; }
-body.hud #arena { display: block; }
-body.hud #court { display: none; }
-#arena .floor {
-  position: absolute; left: -60%; right: -60%; bottom: -6%; height: 48%; transform-origin: 50% 100%; transform: perspective(520px) rotateX(58deg);
+/* ---------- the arena: a lit court in a dark building ---------- */
+#arena { position: fixed; inset: 0; z-index: -1; overflow: hidden; background: radial-gradient(90% 55% at 50% 0, #1a2550, transparent 75%), var(--ink); --floor: 46%; --lit: .95; }
+#arena .floor { position: absolute; left: 0; right: 0; bottom: 0; height: var(--floor); perspective: 420px; perspective-origin: 50% 0; overflow: hidden; opacity: var(--lit); transition: opacity .4s; }
+#arena .floor i {
+  position: absolute; left: 50%; top: 0; width: 900px; height: 495px; margin-left: -450px; transform-origin: 50% 0; transform: rotateX(62deg) scale(2.222); will-change: transform; /* drawn small and scaled up, to stay light on phones */
   background:
-    radial-gradient(50% 70% at 50% 45%, #ffbe6a55, transparent 70%),
-    repeating-linear-gradient(90deg, #0000 0 46px, #00000066 46px 48px),
-    repeating-linear-gradient(90deg, #5c2f0e 0 48px, #6d3a12 48px 96px, #4e270b 96px 144px);
-  -webkit-mask: linear-gradient(transparent, #000 45%); mask: linear-gradient(transparent, #000 45%);
-  opacity: .55;
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 2000 1100' fill='none' stroke='%23fff3dc' stroke-width='9'%3E%3Ccircle cx='1000' cy='330' r='250' fill='%23a43a12' fill-opacity='.55'/%3E%3Ccircle cx='1000' cy='330' r='85'/%3E%3Cpath d='M0 330h2000M180 40h1640v1040M180 40v1040'/%3E%3C/svg%3E") 0 0 / 100% 100%,
+    repeating-linear-gradient(0deg, #0000 0 67px, #00000038 67px 68px, #0000 68px 117px, #0000002e 117px 118px),
+    repeating-linear-gradient(90deg, #8a4d1d 0 17px, #5d3312 17px 18px, #9c5a25 18px 35px, #5d3312 35px 36px, #7d4418 36px 53px, #5d3312 53px 54px);
 }
-#arena .beam { position: absolute; top: -12%; width: 52%; height: 92%; background: linear-gradient(180deg, #cfe0ff30, transparent 85%); clip-path: polygon(44% 0, 56% 0, 100% 100%, 0 100%); transform-origin: 50% 0; animation: sway 11s ease-in-out infinite alternate; }
-#arena .beam:nth-child(2) { left: -12%; rotate: -16deg; }
-#arena .beam:nth-child(3) { right: -12%; rotate: 16deg; animation-delay: -6s; }
-#arena .haze { position: absolute; inset: 30% -20% 0; background: radial-gradient(40% 30% at 30% 60%, #5a6cc022, transparent), radial-gradient(45% 35% at 75% 45%, #ffa44616, transparent); animation: drift 24s linear infinite alternate; }
+/* light pooling on the varnish, falling off into the dark */
+#arena .shade { position: absolute; left: 0; right: 0; bottom: 0; height: calc(var(--floor) + 1px); background: radial-gradient(48% 75% at 50% 30%, #ffdda24d, transparent 70%), radial-gradient(75% 110% at 50% 25%, transparent 25%, #05070dd9 82%), linear-gradient(var(--ink), transparent 22%); }
+#arena .beam { position: absolute; top: -8%; width: 46%; height: 78%; background: linear-gradient(180deg, #ffe9c72e, transparent 88%); clip-path: polygon(46% 0, 54% 0, 100% 100%, 0 100%); transform-origin: 50% 0; animation: sway 13s ease-in-out infinite alternate; }
+#arena .beam.l { left: -4%; rotate: -14deg; }
+#arena .beam.r { right: -4%; rotate: 14deg; animation-delay: -6s; }
 #arena canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
-@keyframes sway { to { transform: rotate(5deg); } }
-@keyframes drift { to { transform: translateX(9%); } }
+@keyframes sway { to { transform: rotate(4deg); } }
+/* the court dims when there is something to read on top of it */
+body[data-screen='lobby'] #arena { --floor: 52%; --lit: .6; }
+@media (max-width: 899px) { body[data-screen='lobby'] #arena { --lit: .34; } }
+body[data-screen='auction'] #arena, body[data-screen='reveal'] #arena, body[data-screen='tourney'] #arena { --floor: 34%; --lit: .28; }
 
-/* ---------- buttons: one look, five states, everywhere ---------- */
-body.hud .btn, body.hud .bid, body.hud .tool, body.hud .chips button, body.hud #tray button, body.hud #mute {
-  --face: var(--brushed);
-  --strip: #8fa3ff;
-  --label: var(--white);
-  position: relative; min-height: 48px; border: 0; border-radius: 0; clip-path: var(--angled); cursor: pointer;
-  background: var(--face); color: var(--label);
-  font: 800 18px/1.05 var(--display); text-transform: uppercase; letter-spacing: .04em;
-  box-shadow: inset 0 2px 0 var(--strip), inset 0 -5px 0 #0009, inset 0 0 0 1px #ffffff1c;
-  transition: transform .08s, filter .12s;
+/* ---------- keys: one press, five states, everywhere ---------- */
+body.hud :where(.btn, .bid, .chips button, #tray button) {
+  --face: var(--key); --edge: var(--key-edge); --label: var(--white);
+  position: relative; min-height: 48px; border: 0; border-radius: 0; clip-path: var(--keyshape); cursor: pointer;
+  background: var(--face); color: var(--label); box-shadow: inset 0 -5px 0 var(--edge);
+  font: 800 19px/1.05 var(--display); text-transform: uppercase; letter-spacing: .02em;
+  transition: transform var(--snappy), filter var(--snappy), box-shadow var(--snappy);
 }
-@media (hover: hover) { body.hud :is(.btn, .bid, .tool, .chips button, #tray button, #mute, .rival, button.slot):hover:not(:disabled) { filter: brightness(1.22); } }
-body.hud :is(.btn, .bid, .tool, .chips button, #tray button, #mute, .rival, button.slot):active:not(:disabled) {
-  transform: translateY(3px) scale(.98); filter: brightness(.88);
+body.hud :is(.tool, #mute) { min-height: 48px; border: 0; background: none; color: var(--white); cursor: pointer; transition: transform var(--snappy), color var(--snappy); }
+@media (hover: hover) {
+  body.hud :is(.btn, .bid, .chips button, #tray button, .rival, button.slot, .bcard[data-id]):hover:not(:disabled) { filter: brightness(1.18); }
+  body.hud :is(.tool, #mute):hover { color: var(--wood); }
 }
-body.hud :is(.btn, .bid, .tool, .chips button, #tray button, #mute):active:not(:disabled) { box-shadow: inset 0 2px 0 var(--strip), inset 0 -1px 0 #0009; }
-body.hud :is(.btn, .bid, .tool, .chips button, #tray button):disabled { filter: saturate(.15) brightness(.55); opacity: 1; cursor: default; }
-body.hud .chips button.on { --face: linear-gradient(180deg, var(--c), color-mix(in srgb, var(--c) 55%, #000)); --strip: #fff; --label: #07090f; }
-body.hud .btn.wood, body.hud .bid, body.hud .btn.primary {
-  --face: repeating-linear-gradient(96deg, #ffffff12 0 2px, transparent 2px 7px), linear-gradient(180deg, #ffbc66, var(--wood) 45%, var(--wood-deep));
-  --strip: #ffe3bd; --label: #1d0d00;
-}
-body.hud .btn.allin { --face: linear-gradient(180deg, #ff6170, #c3142a 60%, #7d0717); --strip: #ffb0b8; --label: #fff; }
-body.hud :focus-visible { outline: 3px solid var(--white); outline-offset: -5px; }
+body.hud :is(.btn, .bid, .chips button, #tray button, .rival, button.slot, .tool, #mute):active:not(:disabled) { transform: translateY(3px) scale(.97); }
+body.hud :where(.btn, .bid, .chips button, #tray button):active:not(:disabled) { box-shadow: inset 0 -1px 0 var(--edge); }
+body.hud :where(.btn, .bid, .chips button, #tray button):disabled { --face: #161c2e; --edge: #0e1322; --label: #7f88a6; cursor: default; }
+body.hud :is(.btn.wood, .bid, .btn.primary):not(:disabled) { --face: var(--wood); --edge: var(--wood-deep); --label: var(--on-light); }
+body.hud .btn.allin:not(:disabled) { --face: #c9182f; --edge: #760a1a; --label: #fff; }
+body.hud .btn.on, body.hud .btn.on:disabled { --face: var(--white); --edge: #9d9a92; --label: #10131f; }
+body.hud .chips button.on { --face: var(--c); --edge: color-mix(in srgb, var(--c) 55%, #000); --label: #07090f; }
+body.hud :focus-visible { outline: 3px solid var(--white); outline-offset: -6px; }
+/* the one thing to press next: light runs across it */
+body.hud .btn.ready::after { content: ''; position: absolute; inset: 0; background: linear-gradient(105deg, transparent 40%, #fff9 50%, transparent 60%); transform: translateX(-100%); animation: sweep 4.5s ease-in-out infinite; pointer-events: none; }
+@keyframes sweep { 0%, 70% { transform: translateX(-100%); } 100% { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) { #arena .beam, body.hud .btn.ready::after { animation: none; } }

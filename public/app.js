@@ -38,17 +38,25 @@
   function show(id) {
     if (id !== onScreen) restart($('#wipe'), 'go');
     onScreen = id;
+    document.body.dataset.screen = id || 'show';
     $$('.screen').forEach((el) => { el.hidden = el.id !== id; });
   }
-  function toast(msg) {
+  function toast(msg, bad) {
+    // on the title screen a problem is explained right above the buttons
+    if (onScreen === 'home') {
+      $('#home-error').textContent = msg;
+      $('#home-error').hidden = false;
+      return restart($('#home-error'), 'nope');
+    }
     const t = $('#toast');
     t.textContent = msg;
+    t.classList.toggle('bad', !!bad);
     t.hidden = false;
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => { t.hidden = true; }, 2400);
   }
   const send = (event, data, done) => socket.emit(event, data || {}, (res) => {
-    if (res && res.error) toast(res.error);
+    if (res && res.error) toast(res.error, true);
     if (done) done(res || {});
   });
 
@@ -89,6 +97,7 @@
     prev = null;
     closeOverlays();
     show('home');
+    $('#home-error').hidden = true;
     if (msg) toast(msg);
   }
 
@@ -149,6 +158,7 @@
     if (code.length !== 4) return toast('Enter the 4-letter room code.');
     enter('join', { code });
   });
+  $('#home-form').addEventListener('input', () => { $('#home-error').hidden = true; });
   $('#create-btn').addEventListener('click', () => enter('create', {}));
   $('#start-btn').addEventListener('click', () => send('start'));
 
@@ -185,22 +195,24 @@
 
   function renderLobby() {
     show('lobby');
-    $('#lobby-code').textContent = S.code;
+    setHTML($('#lobby-code'), [...S.code].map((c) => `<span>${esc(c)}</span>`).join(''));
     $('#share-link').textContent = shareUrl();
     setHTML($('#lobby-list'), Array.from({ length: 8 }, (_, i) => {
       const p = S.players[i];
-      if (!p) return '<li class="pedestal"><span class="mark"></span><div class="base"><span class="who">Open</span><span class="tags"></span></div></li>';
-      return `<li class="pedestal on ${p.connected ? '' : 'away'}" style="--c:${p.color}"><span class="mark">${Art.seat(p.seat)}</span>
+      const figure = `<img src="${Art.figure(i)}" alt="">`;
+      if (!p) return `<li class="pedestal">${figure}<div class="base"><span class="who">Open</span><span class="tags"></span></div></li>`;
+      return `<li class="pedestal on ${p.connected ? '' : 'away'}" style="--c:${p.color}">${figure}
         <div class="base"><span class="who">${esc(p.name)}</span>
-        <span class="tags">${p.id === S.you ? 'You' : ''}${p.id === S.hostId ? ' Host' : ''}${marks(p)}${p.titles ? ` ×${p.titles}` : ''}</span></div></li>`;
+        <span class="tags">${Art.seat(p.seat)}${p.id === S.you ? 'You' : ''}${p.id === S.hostId ? ' (host)' : ''}${marks(p)}${p.titles ? ` ×${p.titles}` : ''}</span></div></li>`;
     }).join(''));
     fitAll('#lobby-list .who', 9);
     const host = S.you === S.hostId;
     $('#start-btn').hidden = !host;
     $('#start-btn').disabled = S.players.length < 2;
+    $('#start-btn').classList.toggle('ready', S.players.length > 1);
     $('#lobby-status').textContent = S.players.length < 2
-      ? `Waiting for players… (${S.players.length}/8, need 2)`
-      : host ? `${S.players.length}/8 in. Start when ready.` : `${S.players.length}/8 in. Waiting for the host.`;
+      ? 'Share the code. You need one more player.'
+      : host ? `${S.players.length} of 8 are here. Start when you’re ready.` : `${S.players.length} of 8 are here. The host starts the draft.`;
   }
 
   // ---------- auction ----------
@@ -268,6 +280,7 @@
     else credit.removeAttribute('href');
   }
 
+  let pickingSince = 0;
   function renderAuction() {
     show('auction');
     const lot = S.lot;
@@ -291,7 +304,7 @@
       return p ? `<div style="--c:${p.color}">${Art.seat(p.seat)}<span>${esc(h.name)}</span>${Art.cat(h.category)}<b>${h.price ? `$${h.price}` : 'free'}</b></div>` : '';
     }).join('') || '<div><span>No picks yet.</span></div>'}`);
 
-    $('#p-meta').textContent = `${lot.player.pos} · ${lot.player.era}`;
+    $('#p-meta').textContent = `${lot.player.pos}, ${lot.player.era}`;
     $('#p-name').textContent = lot.player.name;
     showPortrait(lot.player);
     $('#price').textContent = lot.free ? 'FREE' : lot.stage === 'snake' ? 'PICK' : lot.bid ? `$${lot.bid}` : '$0';
@@ -370,6 +383,7 @@
             : lot.stage === 'snake' ? ''
               : my.money === 0 ? 'Out of money. Free leftovers come at the end.'
                 : bidding && my.money <= lot.bid ? 'Price is more than you have.' : '';
+    if (picking && !$('#auction').classList.contains('picking')) pickingSince = Date.now();
     $('#auction').classList.toggle('picking', picking);
     if (picking && navigator.vibrate && prev && prev.lot && prev.lot.stage !== 'assign') navigator.vibrate(80);
 
@@ -403,7 +417,8 @@
   $('#pass-btn').addEventListener('click', () => send('pass', { seq: S.lot.seq }));
   $('#my-slots').addEventListener('click', (e) => {
     const slot = e.target.closest('.pick');
-    if (!slot) return;
+    // the lockers just moved under your thumb: ignore a tap meant for something else
+    if (!slot || Date.now() - pickingSince < 350) return;
     const category = Number(slot.dataset.cat);
     if (S.lot.stage === 'snake') send('snake', { seq: S.lot.seq, choice: Party.choice(), category });
     else send('assign', { seq: S.lot.seq, category });
@@ -452,7 +467,7 @@
         const r = s && s.rating;
         const tier = r === undefined || !s ? '' : r >= 95 ? 'elite shown' : r >= 75 ? 'good' : r >= 50 ? '' : 'bad';
         return `<div class="locker-tile ${s ? tier : 'empty'}"><small>${Art.cat(i)}${cat}</small>
-          <b>${s ? (r !== undefined ? r : `$${s.price}`) : '–'}</b><span>${s ? esc(s.name) : 'Empty'}</span></div>`;
+          <b>${s ? (r !== undefined ? r : `$${s.price}`) : '–'}</b>${r === undefined || !s ? '' : `<i style="--r:${r / 100}"></i>`}<span>${s ? esc(s.name) : 'Empty'}</span></div>`;
       }).join('')}</div></div>`;
   }
 
@@ -495,8 +510,8 @@
     const p = byId(id);
     if (!p) return;
     modalId = id;
+    $('#modal').hidden = false; // shown first, so names can be measured and fitted
     paintModal(p);
-    $('#modal').hidden = false;
   }
   $('#modal').addEventListener('click', (e) => {
     if (e.target.id === 'modal' || e.target.closest('.close')) {

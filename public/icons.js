@@ -73,6 +73,8 @@ window.Art = (() => {
     for (const ch of player.name) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
     return list[h % list.length];
   }
+  const LINEUP = ['jumper', 'dribble', 'dunk', 'pass', 'drive', 'hook', 'block', 'rebound']; // one figure per seat in the lobby
+  const figure = (i) => `art/${LINEUP[i]}.png`;
   const art = (player) => `art/${pose(player)}.png`;
   ['jumper', 'dunk', 'dribble', 'pass', 'block', 'drive', 'rebound', 'hook'].forEach((n) => { new Image().src = `art/${n}.png`; });
 
@@ -114,5 +116,5 @@ window.Art = (() => {
   }
   arena();
 
-  return { cat, seat, seatOf, ui, colorOf, pose, art, fit };
+  return { cat, seat, seatOf, ui, colorOf, pose, art, figure, fit };
 })();

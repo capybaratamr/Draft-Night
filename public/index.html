@@ -12,16 +12,17 @@
   <link rel="stylesheet" href="theme.css">
   <link rel="stylesheet" href="auction.css">
 </head>
-<body class="hud">
-  <div id="arena" aria-hidden="true"><div class="floor"></div><div class="beam"></div><div class="beam"></div><div class="haze"></div><canvas></canvas></div>
+<body class="hud" data-screen="home">
+  <div id="arena" aria-hidden="true"><div class="floor"><i></i></div><b class="shade"></b><div class="beam l"></div><div class="beam r"></div><canvas></canvas></div>
   <button id="mute" class="icon-btn" aria-label="Mute sound">🔊</button>
   <div id="offline" role="alert" hidden><i></i><b>Reconnecting</b><span>Hang tight. Your seat is being held.</span></div>
   <div id="wipe" aria-hidden="true"></div>
 
   <!-- HOME -->
   <main id="home" class="screen">
-    <h1 class="logo">DRAFT<span>NIGHT</span></h1>
-    <p class="tag">$35 · Twelve picks · One champion</p>
+    <div class="lineup" aria-hidden="true"><img src="art/jumper.png" alt=""><img src="art/dunk.png" alt=""><img src="art/dribble.png" alt=""></div>
+    <h1 class="logo">Draft<span>Night</span></h1>
+    <p class="tag">$35. Twelve picks. One champion.</p>
     <form id="home-form" autocomplete="off">
       <label for="name">Your name</label>
       <input id="name" maxlength="14" placeholder="Enter your name">
@@ -30,6 +31,7 @@
         <input id="code" maxlength="4" placeholder="ABCD" autocapitalize="characters">
         <button type="button" class="btn" id="tv-btn">Show this room on a TV</button>
       </div>
+      <p id="home-error" role="alert" hidden></p>
       <div class="two">
         <button type="button" class="btn wood" id="create-btn">Create Room</button>
         <button type="submit" class="btn" id="join-btn">Join Room</button>
@@ -39,7 +41,7 @@
 
   <!-- LOBBY -->
   <main id="lobby" class="screen" hidden>
-    <p class="kicker">Room code</p>
+    <p class="label">Room code</p>
     <div id="lobby-code" class="bigcode"></div>
     <div class="code-actions">
       <button type="button" class="btn" id="copy-btn">Copy code</button>
@@ -121,7 +123,6 @@
 
   <!-- REVEAL -->
   <main id="reveal" class="screen" hidden>
-    <p class="kicker">Draft complete</p>
     <h2 class="headline">The ratings are in</h2>
     <p id="reveal-count" class="muted"></p>
     <div id="pregame"></div>

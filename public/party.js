@@ -71,7 +71,7 @@ window.Party = (() => {
   ];
   function howTo(page = 0) {
     const [title, text] = HOWTO[page];
-    sheet(`<h3>${title}</h3><p>${text}</p><p class="muted">${page + 1} of ${HOWTO.length}</p>
+    sheet(`<h3>${title}</h3><p>${text}</p><div class="dots" aria-label="Page ${page + 1} of ${HOWTO.length}">${HOWTO.map((_, i) => `<i class="${i <= page ? 'on' : ''}"></i>`).join('')}</div>
       <button class="btn wood" data-howto="${page + 1}">${page + 1 < HOWTO.length ? 'Next' : 'Got it'}</button>
       <button class="btn" data-howto="${HOWTO.length}">Skip</button>`);
     localStorage.setItem('bbd-howto', '1');
