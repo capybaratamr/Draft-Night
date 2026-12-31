@@ -10,7 +10,9 @@ const WEIGHTS = {
 const W = CATEGORIES.map((c) => WEIGHTS[c]);
 const CLUTCH = CATEGORIES.indexOf('Clutchness');
 
-const ratingsOf = (player) => player.slots.map((s, i) => (s ? PLAYERS[s.pid].ratings[i] : 1));
+// A slot can carry its own rating, which beats the player's usual one.
+const ratingOf = (slot, i) => slot.rating || PLAYERS[slot.pid].ratings[i];
+const ratingsOf = (player) => player.slots.map((s, i) => (s ? ratingOf(s, i) : 1));
 // `cats` are the categories in play (all 12, or 6 in a short draft).
 const strength = (r, cats = ALL_CATS) => cats.reduce((sum, i) => sum + r[i] * W[i], 0) / cats.reduce((sum, i) => sum + W[i], 0);
 // Overall power of a build, including its chemistry boost.
@@ -122,4 +124,4 @@ function buildTournament(players, rand = Math.random, cats = ALL_CATS) {
   return { rounds, games, championId: entrants[0].id };
 }
 
-module.exports = { buildTournament, simulateGame, strength, power, ratingsOf, shuffle, seedOrder };
+module.exports = { buildTournament, simulateGame, strength, power, ratingOf, ratingsOf, shuffle, seedOrder };

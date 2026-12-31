@@ -3,7 +3,7 @@
 const crypto = require('crypto');
 const { PLAYERS, CATEGORIES } = require('./players');
 const PHOTOS = require('./photos.json'); // links to freely licensed Wikimedia photos, see tools/find-photos.js
-const { buildTournament, shuffle, power } = require('./tournament');
+const { buildTournament, shuffle, power, ratingOf } = require('./tournament');
 const party = require('./party');
 const { RULES, SPEEDS, DEFAULTS, CHOICES, HECKLES, TAUNTS, STEAL_FEE, SCOUT_COST, chemistry, clean } = party;
 
@@ -772,8 +772,19 @@ class Room {
     this.tourStage('reveal', T.reveal, () => this.startIntro());
   }
 
+  // Shh. A player who goes by this name turns every pick into a 99 Mike Conley.
+  // It happens after the draft, so nobody sees it coming.
+  secretSwap() {
+    const pid = PLAYERS.find((p) => p.name === 'Mike Conley').id;
+    const secret = (m) => m.name.trim().toLowerCase().replace(/\s+/g, ' ') === 'mike conley';
+    this.teams().filter((team) => this.members(team).some(secret)).forEach((team) => {
+      this.cats.forEach((i) => { team.slots[i] = { pid, price: team.slots[i] ? team.slots[i].price : 0, rating: 99 }; });
+    });
+  }
+
   // Results come from tournament.js. This only decides how they are presented.
   prepareTournament() {
+    this.secretSwap();
     const bracket = buildTournament(this.teams(), Math.random, this.cats);
     bracket.games.forEach((g) => {
       const match = bracket.rounds[g.r][g.m];
@@ -833,7 +844,7 @@ class Room {
   awards() {
     const teams = this.teams();
     const picks = teams.flatMap((team) => this.cats.filter((i) => team.slots[i]).map((i) => ({
-      team, price: team.slots[i].price, rating: PLAYERS[team.slots[i].pid].ratings[i], name: PLAYERS[team.slots[i].pid].name,
+      team, price: team.slots[i].price, rating: ratingOf(team.slots[i], i), name: PLAYERS[team.slots[i].pid].name,
     })));
     const out = [];
     const add = (title, who, detail) => out.push({ title, who, detail });
@@ -1050,7 +1061,7 @@ class Room {
           slots: p.slots.map((s, i) => {
             if (!s) return null;
             const slot = { ...this.card(s.pid), price: s.price };
-            if (revealed) slot.rating = PLAYERS[s.pid].ratings[i]; // never sent before the reveal
+            if (revealed) slot.rating = ratingOf(s, i); // never sent before the reveal
             return slot;
           }),
         };
